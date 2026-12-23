@@ -1,4 +1,4 @@
-import type { Snapshot } from "./bend.ts";
+import type { Snapshot } from "./model/shift.ts";
 
 /**
  * The shift's sounds, made from oscillators: the engine by the speed, the

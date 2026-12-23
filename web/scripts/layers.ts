@@ -9,34 +9,30 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLogic } from "./bend.ts";
+import { buildLogic } from "./blood.ts";
 
 const built = buildLogic();
 if (!built.ok) {
   console.error(built.output);
   process.exit(1);
 }
-const T = (await import("../src/town.mjs")).default;
+const T = await import("../src/town/model.ts");
+const { COLS, ROWS } = T;
 
 type Pt = { x: number; z: number };
-const yes = (b: unknown) => b === true || (b as { $?: string })?.$ === "True";
-const dir = ($: "North" | "East" | "South" | "West") => ({ $ });
-const COLS = T.cols();
-const ROWS = T.rows();
-const STEPS = T.cut_steps();
 const KINDS = ["", "through", "gang", "stub"];
 
 const seeds = process.argv.slice(2).map(Number).filter(Number.isFinite);
-if (seeds.length === 0) seeds.push(T.seed_of_town(), 1, 2, 3, 4, 5, 6, 7, 8, 9);
+if (seeds.length === 0) seeds.push(T.SEED, 1, 2, 3, 4, 5, 6, 7, 8, 9);
 const out = process.env.LAYERS_OUT ?? join(tmpdir(), "lajur-layers");
 mkdirSync(out, { recursive: true });
 
 // The street on each edge of the block's frame: v = 0, u = 1024, v = 1024, u = 0.
 const edgeOpen = (i: number, j: number) => ({
-  v0: yes(T.has(i, j, dir("East"))),
-  u1: yes(T.has(i + 1, j, dir("South"))),
-  v1: yes(T.has(i, j + 1, dir("East"))),
-  u0: yes(T.has(i, j, dir("South"))),
+  v0: T.has(i, j, "East"),
+  u1: T.has(i + 1, j, "South"),
+  v1: T.has(i, j + 1, "East"),
+  u0: T.has(i, j, "South"),
 });
 
 interface Cut {
@@ -49,9 +45,7 @@ function layer3(seed: number) {
   const bump = (n: number, by = 1) => degree.set(n, (degree.get(n) ?? 0) + by);
   for (let i = 0; i < COLS; i += 1) {
     for (let j = 0; j < ROWS; j += 1) {
-      const n = (["North", "East", "South", "West"] as const).filter((d) =>
-        yes(T.has(i, j, dir(d))),
-      ).length;
+      const n = (["North", "East", "South", "West"] as const).filter((d) => T.has(i, j, d)).length;
       if (n !== 2 && n > 0) bump(n);
     }
   }
@@ -61,20 +55,18 @@ function layer3(seed: number) {
   const leaves: Pt[][] = [];
   for (let i = 0; i + 1 < COLS; i += 1) {
     for (let j = 0; j + 1 < ROWS; j += 1) {
-      if (!yes(T.block_exists(i, j))) continue;
+      if (!T.blockExists(i, j)) continue;
       const open = edgeOpen(i, j);
       const walk = (p: number): void => {
-        const code = T.split_code(i, j, p, seed);
-        const r = T.rect_of(i, j, p, seed);
+        const code = T.splitCode(i, j, p, seed);
+        const r = T.rectOf(i, j, p, seed);
         if (code === 0 || code === 3) leaves.push(outline(i, j, r, seed));
         if (code === 0) return;
         kinds[code] += 1;
-        const line: Pt[] = [];
-        for (let k = 0; k <= STEPS; k += 1) line.push(T.split_point(i, j, p, k, seed));
-        cuts.push({ code, line });
+        cuts.push({ code, line: T.splitLine(i, j, p, seed) });
         // An end on the edge of the block meets that edge's street, if it has one.
         // A cut across u leaves its first child narrower in u, and runs along v.
-        const alongV = T.rect_of(i, j, 2 * p, seed).u1 !== r.u1;
+        const alongV = T.rectOf(i, j, 2 * p, seed).u1 !== r.u1;
         const ends = alongV
           ? [r.v0 === 0 && !open.v0, r.v1 === 1024 && !open.v1 && code !== 3]
           : [r.u0 === 0 && !open.u0, r.u1 === 1024 && !open.u1 && code !== 3];
@@ -152,9 +144,8 @@ function svg(seed: number, title: string, cuts: Cut[], leaves: Pt[][]): string {
   for (let i = 0; i < COLS; i += 1) {
     for (let j = 0; j < ROWS; j += 1) {
       for (const d of ["East", "South"] as const) {
-        if (!yes(T.has(i, j, dir(d)))) continue;
-        const line: Pt[] = [];
-        for (let l = T.samples(i, j, dir(d), seed); l.$ === "Con"; l = l.tail) line.push(l.head);
+        if (!T.has(i, j, d)) continue;
+        const line = T.samples(i, j, d, seed);
         all.push(...line);
         parts.push(
           `<polyline points="${line.map(xy).join(" ")}" stroke="#333" stroke-width="8" fill="none"/>`,

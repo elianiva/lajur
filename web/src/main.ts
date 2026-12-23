@@ -10,18 +10,7 @@ import { Route } from "./render/route.ts";
 import { Signal } from "./render/signal.ts";
 import { Stop } from "./render/stop.ts";
 import { Traffic } from "./render/traffic.ts";
-import { Ahead } from "./ahead.ts";
-import {
-  advance,
-  bodyLength,
-  plan,
-  planKey,
-  snapshot,
-  start,
-  withDrive,
-  type Shift,
-  type Snapshot,
-} from "./bend.ts";
+import { bodyLength, Shift, type Snapshot } from "./model/shift.ts";
 import { Ink, light, lookByKey, restyle } from "./render/look.ts";
 
 const VIEW_HEIGHT = 46;
@@ -88,20 +77,16 @@ const keyboard = new Keyboard(window);
 class Run {
   shift: Shift;
   state: Snapshot;
-  ahead = new Ahead();
   route = new Route();
   town: Around;
   traffic: Traffic;
   stop = new Stop();
   signal = new Signal();
-  private planned: number;
 
   constructor(seed: number) {
-    this.shift = start(seed);
-    this.state = snapshot(this.shift);
-    this.ahead.prefetch(this.shift.drive);
-    this.planned = planKey(this.shift.drive);
-    this.route.sync(plan(this.shift.drive));
+    this.shift = new Shift(seed);
+    this.state = this.shift.snapshot();
+    this.route.sync(this.shift.plan());
     this.town = new Around(seed);
     scene.add(this.town.group);
     const player = buildCar("Sedan", PLAYER_COLOUR, bodyLength("Sedan"));
@@ -110,19 +95,14 @@ class Run {
   }
 
   step(ms: number): void {
-    const next = advance(this.shift, ms, keyboard.controls());
-    this.shift = withDrive(next, this.ahead.fill(next.drive));
-    this.state = snapshot(this.shift);
-    const key = planKey(this.shift.drive);
-    if (key !== this.planned) {
-      this.planned = key;
-      this.route.sync(plan(this.shift.drive));
-      this.ahead.prefetch(this.shift.drive);
-    }
+    const planned = this.state.planKey;
+    this.shift.advance(ms, keyboard.controls());
+    this.state = this.shift.snapshot();
+    if (this.state.planKey !== planned) this.route.sync(this.shift.plan());
   }
 
   dispose(): void {
-    this.ahead.dispose();
+    this.shift.close();
     this.town.dispose();
     this.traffic.group.removeFromParent();
     this.stop.group.removeFromParent();

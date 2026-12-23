@@ -1,11 +1,10 @@
 import * as THREE from "three";
-import type { Body } from "../game.mjs";
-import { bodyLength } from "../bend.ts";
+import { bodyLength, type Body } from "../model/shift.ts";
 import { box, type Shelf } from "./kit.ts";
 
 /**
  * Low-poly cars. Shape, colour and proportions only: position, heading and
- * every rule about the car come from the Bend model.
+ * every rule about the car come from the model.
  */
 
 export const PLAYER_COLOUR = 0xe0392b;
@@ -101,7 +100,7 @@ function wheel(parent: THREE.Group, x: number, z: number): THREE.Mesh {
  * Hull, cabin and wheels, sized from the model's envelope length so the mesh
  * matches the distance the collision test uses.
  */
-function outline(body: Body["$"], colour: number, length: number): CarMesh {
+function outline(body: Body, colour: number, length: number): CarMesh {
   const group = new THREE.Group();
   const wheels: THREE.Mesh[] = [];
   const skin = paint(colour);
@@ -185,7 +184,7 @@ function outline(body: Body["$"], colour: number, length: number): CarMesh {
   return { group, wheels, key: `${body}:${colour}:${Math.round(length)}` };
 }
 
-export function buildCar(body: Body["$"], colour: number, length: number): CarMesh {
+export function buildCar(body: Body, colour: number, length: number): CarMesh {
   const car = outline(body, colour, length);
   car.group.traverse((node) => {
     if (node instanceof THREE.Mesh) {
@@ -195,7 +194,7 @@ export function buildCar(body: Body["$"], colour: number, length: number): CarMe
   return car;
 }
 
-const BODIES: Body["$"][] = ["Sedan", "Hatch", "Taxi", "Van", "Bus", "Truck"];
+const BODIES: Body[] = ["Sedan", "Hatch", "Taxi", "Van", "Bus", "Truck"];
 
 // Lengths come from the model, so the lab shows the envelope the game collides.
 export const shelf: Shelf = {

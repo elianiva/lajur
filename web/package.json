@@ -7,9 +7,9 @@
     "dev": "vp dev",
     "build": "tsc && vp build",
     "preview": "vp preview",
-    "logic": "vpx scripts/bend.ts",
+    "logic": "vpx scripts/blood.ts",
     "contract": "vpx scripts/contract.ts",
-    "proof": "vpx scripts/bend.ts proof",
+    "laws": "vpx scripts/blood.ts test",
     "layers": "vpx scripts/layers.ts",
     "plan": "vpx scripts/plan.ts"
   },

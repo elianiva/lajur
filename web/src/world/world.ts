@@ -1,6 +1,4 @@
-import { along, cell, segCurve, segExists, segKind, type Cell, type Line } from "./cells.ts";
-import { framePoly, parcels, type Plan } from "./parcels.ts";
-import type { Pt } from "./cells.ts";
+import { cell, road, type Cell, type Line, type Plan, type Pt } from "./cells.ts";
 
 /**
  * A window of cells, i0 ≤ i < i0 + cols and j0 ≤ j < j0 + rows, with their
@@ -19,22 +17,14 @@ export function world(seed: number, i0: number, j0: number, cols: number, rows: 
   const cells: Cell[] = [];
   for (let j = j0; j < j0 + rows; j++)
     for (let i = i0; i < i0 + cols; i++) cells.push(cell(seed, i, j));
-  const plans = cells.map((c) => parcels(seed, c));
+  const plans = cells.map((c) => c.plan);
   // A cell owns its south and west roads; the window's east and north edges
   // belong to cells outside it.
-  const lines = cells.flatMap((c) => c.lines);
-  for (let i = i0; i < i0 + cols; i++)
-    if (segExists(seed, i, j0 + rows, "E"))
-      lines.push({
-        kind: segKind(i, j0 + rows, "E"),
-        pts: along(segCurve(seed, i, j0 + rows, "E"), 64),
-      });
-  for (let j = j0; j < j0 + rows; j++)
-    if (segExists(seed, i0 + cols, j, "S"))
-      lines.push({
-        kind: segKind(i0 + cols, j, "S"),
-        pts: along(segCurve(seed, i0 + cols, j, "S"), 64),
-      });
+  const north = Array.from({ length: cols }, (_, k) => road(seed, i0 + k, j0 + rows, "E"));
+  const east = Array.from({ length: rows }, (_, k) => road(seed, i0 + cols, j0 + k, "S"));
+  const lines = [...cells.flatMap((c) => c.lines), ...north, ...east].filter(
+    (l) => l !== undefined,
+  );
   return { seed, cells, plans, lines };
 }
 
@@ -55,11 +45,7 @@ export function extent(w: World): [number, number, number, number] {
   return [x0, z0, x1, z1];
 }
 
-/**
- * What a window draws, as plain data: no frames, so a worker can make it and
- * post it. A river cell is two blocks, one each side of the water; its bank
- * is the strip of the frame between them.
- */
+/** What a window draws, as plain data, so a worker can make it and post it. */
 export interface Drawn {
   seed: number;
   plans: Plan[];
@@ -68,18 +54,5 @@ export interface Drawn {
 }
 
 export function drawn(w: World): Drawn {
-  const banks: Pt[][] = [];
-  w.cells.forEach((c, k) => {
-    const blocks = w.plans[k]!.blocks;
-    for (const south of blocks)
-      for (const north of blocks)
-        if (
-          south.b.u0 === north.b.u0 &&
-          !south.b.roads.N &&
-          !north.b.roads.S &&
-          south.b.v1 < north.b.v0
-        )
-          banks.push(framePoly(c.frame, south.b.u0, south.b.u1, south.b.v1, north.b.v0, 12));
-  });
-  return { seed: w.seed, plans: w.plans, lines: w.lines, banks };
+  return { seed: w.seed, plans: w.plans, lines: w.lines, banks: w.cells.flatMap((c) => c.banks) };
 }

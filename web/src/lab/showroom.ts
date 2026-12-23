@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { bodyLength } from "../bend.ts";
+import { bodyLength, type Body } from "../model/shift.ts";
 import { gudang, house, mal, rusun, apartemen, kantor } from "../assets/buildings.ts";
 import { buildCar, trafficColour } from "../assets/cars.ts";
 import {
@@ -38,7 +38,6 @@ import {
   umbul,
 } from "../assets/street.ts";
 import { beringin, flamboyan, kamboja, palm, semak } from "../assets/trees.ts";
-import type { Body } from "../game.mjs";
 import { random, type View } from "./view.ts";
 import {
   HX,
@@ -94,7 +93,7 @@ import {
 
 // --- the town -------------------------------------------------------------------
 
-const BODIES: Body["$"][] = ["Sedan", "Sedan", "Hatch", "Hatch", "Taxi", "Van", "Bus", "Truck"];
+const BODIES: Body[] = ["Sedan", "Sedan", "Hatch", "Hatch", "Taxi", "Van", "Bus", "Truck"];
 
 export function showroomView(seed: number): View {
   const group = new THREE.Group();

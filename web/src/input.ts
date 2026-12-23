@@ -1,4 +1,4 @@
-import type { Controls } from "./game.mjs";
+import type { Controls } from "./model/shift.ts";
 
 const KEYS = {
   left: ["ArrowLeft", "KeyA"],
@@ -48,7 +48,7 @@ export class Keyboard {
 
   controls(): Controls {
     const on = (f: Field) => this.held[f] || this.touched[f];
-    return { $: "Controls", left: on("left"), right: on("right"), up: on("up"), down: on("down") };
+    return { left: on("left"), right: on("right"), up: on("up"), down: on("down") };
   }
 
   /** The commands pressed since the last call, oldest first. */

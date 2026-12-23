@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLogic } from "./bend.ts";
+import { buildLogic } from "./blood.ts";
 import type { Pt } from "../src/world/cells.ts";
 
 // The world's first layers are the model; compile it before reading it.
@@ -20,8 +20,7 @@ if (!built.ok) {
   process.exit(1);
 }
 const { cell, hash, node } = await import("../src/world/cells.ts");
-const { Grid, ROAD, area, bbox, inPoly, parcels, pointSeg } =
-  await import("../src/world/parcels.ts");
+const { Grid, ROAD, area, bbox, inPoly, pointSeg } = await import("../src/world/geometry.ts");
 const { planSvg } = await import("../src/world/plan.ts");
 const { extent, world } = await import("../src/world/world.ts");
 
@@ -40,7 +39,7 @@ for (const seed of seeds) {
 
   // Order-free: the same cells, made one by one in a shuffled order.
   const order = [...w.cells.keys()].sort((a, b) => hash(seed, 99, a) - hash(seed, 99, b));
-  const strip = (k: number, p = parcels(seed, cell(seed, w.cells[k]!.i, w.cells[k]!.j))) =>
+  const strip = (k: number, p = cell(seed, w.cells[k]!.i, w.cells[k]!.j).plan) =>
     JSON.stringify([p.lots, p.courts, p.trees]);
   const orderFree = order.every((k) => strip(k) === strip(k, w.plans[k]));
 
@@ -74,9 +73,10 @@ for (const seed of seeds) {
     }
   const land: Record<string, number> = {};
   for (const p of w.plans)
-    for (const { b, poly, box } of p.blocks) {
-      land[b.type] = (land[b.type] ?? 0) + area(poly);
-      if (b.type === "sawah") continue;
+    for (const { type, poly } of p.blocks) {
+      const box = bbox(poly);
+      land[type] = (land[type] ?? 0) + area(poly);
+      if (type === "sawah") continue;
       for (let x = box[0]; x < box[2]; x += 4)
         for (let z = box[1]; z < box[3]; z += 4) {
           const q = { x, z };

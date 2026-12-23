@@ -1,5 +1,14 @@
-import { ART, COL, LOK, hash, type Pt } from "./cells.ts";
-import { framePoly, type CourtUse, type Species, type Use } from "./parcels.ts";
+import {
+  ART,
+  COL,
+  LOK,
+  cellOutline,
+  hash,
+  type CourtUse,
+  type Pt,
+  type Species,
+  type Use,
+} from "./cells.ts";
 import type { World } from "./world.ts";
 
 /**
@@ -90,7 +99,7 @@ export function planSvg(
 
   // The window's outline: the river and its banks stay inside it.
   const outline = w.cells.map(
-    (c) => `<polygon points="${points(framePoly(c.frame, 0, 1, 0, 1, 24))}"/>`,
+    (c) => `<polygon points="${points(cellOutline(w.seed, c.i, c.j))}"/>`,
   );
   parts.push(
     `<defs><clipPath id="land">${outline.join("")}</clipPath>` +
@@ -107,10 +116,10 @@ export function planSvg(
       .join("");
   parts.push(`<g clip-path="url(#land)">${water("#a9c97a", 240)}</g>`);
   for (const plan of w.plans)
-    for (const { b, poly } of plan.blocks)
+    for (const { type, poly } of plan.blocks)
       if (inView(poly))
         parts.push(
-          `<polygon points="${points(poly)}" fill="${b.type === "sawah" ? "url(#paddy)" : GROUND[b.type]}"/>`,
+          `<polygon points="${points(poly)}" fill="${type === "sawah" ? "url(#paddy)" : GROUND[type]}"/>`,
         );
   parts.push(`<g clip-path="url(#land)">${water("#7fb8d8", 28)}</g>`);
   for (const kind of [LOK, COL, ART])

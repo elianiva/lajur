@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { OrderView } from "../bend.ts";
+import type { OrderView } from "../model/shift.ts";
 
 const PICKUP = 0xffb02e;
 const DROP = 0x2ec27e;

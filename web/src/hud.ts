@@ -1,4 +1,4 @@
-import { citation, fine, points, ruleName, type Snapshot } from "./bend.ts";
+import { citation, fine, points, ruleName, type Snapshot } from "./model/shift.ts";
 
 const rupiah = new Intl.NumberFormat("id-ID");
 

@@ -5,7 +5,7 @@
 // with the part of it driven. This file lays the pieces end to end, so the
 // car, the traffic and the camera share one centreline, and rounds each
 // joint: a bend at a junction, a loop at a turning circle.
-import type { Piece } from "../bend.ts";
+import type { Piece } from "../model/shift.ts";
 
 export interface Frame {
   x: number;

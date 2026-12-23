@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { buildCar, PLAYER_COLOUR, trafficColour, type CarMesh } from "../assets/cars.ts";
-import type { CarView, Snapshot } from "../bend.ts";
+import type { CarView, Snapshot } from "../model/shift.ts";
 import type { Route } from "./route.ts";
 
 /** Cars ride on the road surface, which lies a little above the ground. */

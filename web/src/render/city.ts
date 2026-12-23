@@ -4,7 +4,7 @@ import { shelf as civic } from "../assets/civic.ts";
 import { bake, mats } from "../assets/kit.ts";
 import { shelf as trees } from "../assets/trees.ts";
 import { ART, COL, LOK, hash, type Line, type Pt } from "../world/cells.ts";
-import { ROAD } from "../world/parcels.ts";
+import { ROAD } from "../world/geometry.ts";
 import type { Drawn } from "../world/world.ts";
 
 /**
@@ -278,8 +278,8 @@ class Piece {
     // ---- Ground ----------------------------------------------------------------
     const ground = new Ground();
     for (const plan of d.plans) {
-      for (const { b, poly } of plan.blocks)
-        ground.area(poly, BLOCK_GROUND[b.type] ?? mats.walk, 0);
+      for (const { type, poly } of plan.blocks)
+        ground.area(poly, BLOCK_GROUND[type] ?? mats.walk, 0);
       for (const c of plan.courts) ground.area(c.poly, COURT_GROUND[c.use] ?? mats.walk, 0.04);
     }
     for (const bank of d.banks) ground.area(bank, mats.grass, 0);

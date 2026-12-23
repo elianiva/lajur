@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { LightView } from "../bend.ts";
+import type { LightView } from "../model/shift.ts";
 
 const LIT = [0x2ec27e, 0xffb02e, 0xe0392b];
 const DARK = 0x1c2226;

@@ -1,37 +1,33 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Plugin } from "vite-plus";
 import { defineConfig } from "vite-plus";
-import { buildLogic, SOURCES } from "./scripts/bend.ts";
+import { BLOOD_DIR, buildLogic } from "./scripts/blood.ts";
 
-// The model in logic/ is the source of truth; src/game.mjs is its output, so
-// every dev start and build regenerates it rather than trusting a stale copy.
+// The model in blood/ is the source of truth; src/model/lajur.wasm is its
+// output, so every dev start and build compiles it rather than trusting a stale
+// copy.
 function lajurLogic(): Plugin {
+  let mode: "dev" | "release" = "release";
   return {
     name: "lajur-logic",
+    configResolved(config) {
+      if (config.command === "serve") mode = "dev";
+    },
     buildStart() {
-      const built = buildLogic();
+      const built = buildLogic(mode);
       if (!built.ok) this.error(built.output);
-      for (const source of Object.keys(SOURCES)) this.addWatchFile(`logic/${source}.bend`);
-      this.addWatchFile("logic/PROOF.bend");
     },
 
-    // Editing the model rebuilds it rather than reloading a stale copy.
-    handleHotUpdate({ file, server }) {
-      const source = /logic\/([\w/]+)\.bend$/.exec(file)?.[1];
-      const touched = source && SOURCES[source];
-      if (!touched) return;
-      const built = buildLogic();
-      if (!built.ok) {
+    // Editing the model compiles it again and reloads the page.
+    configureServer(server) {
+      server.watcher.add(join(BLOOD_DIR, "**/*.blood"));
+      server.watcher.on("change", (file) => {
+        if (!file.endsWith(".blood")) return;
+        const built = buildLogic(mode);
         // Keep the last good module: a broken law should not take the page down.
-        console.error(built.output);
-        return;
-      }
-      for (const name of touched) {
-        const module = server.moduleGraph.getModuleById(resolve(`src/${name}.mjs`));
-        if (module) server.moduleGraph.invalidateModule(module);
-      }
-      server.ws.send({ type: "full-reload" });
-      return [];
+        if (built.ok) server.ws.send({ type: "full-reload" });
+        else console.error(built.output);
+      });
     },
   };
 }
@@ -48,6 +44,8 @@ export default defineConfig({
       input: { game: resolve("index.html"), lab: resolve("lab.html"), town: resolve("town.html") },
     },
   },
+  // A worker waits for the model to load, which a classic script cannot do.
+  worker: { format: "es" },
   fmt: {},
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
