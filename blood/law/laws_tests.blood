@@ -1,0 +1,1780 @@
+// Claims about the law. Each law names one requirement and states it in full.
+// Each is a test over every case it covers, and `blood test` passes only when
+// the model and the claims agree.
+//
+// Grouped by the instrument the requirement comes from. UU 22/2009 first, then
+// its implementing regulations, then the two instruments the corpus rests on.
+namespace law.laws
+
+// ===========================================================================
+// UU 22/2009 — a driver in a situation
+// ===========================================================================
+
+test "keep to the left" {
+    for s in law.rules.Side.values() {
+        assert law.rules.contains(
+                1,
+                law.rules.charges(law.rules.with_road(law.rules.road_side(s))),
+            )
+            == !(s is .Left)
+    }
+}
+
+test "overtake on the right" {
+    for s in law.rules.Side.values() {
+        assert law.rules.contains(
+                2,
+                law.rules.charges(law.rules.with_move(law.rules.move_overtake(true, s, false))),
+            )
+            == (s is .Left)
+    }
+}
+
+// Pasal 109 ayat (1): a pass also needs a clear sight line and enough room.
+// Ayat (2)'s left-side cases are not stated by the instrument, so they stay out.
+test "a pass needs a clear sight line" {
+    for b in [false, true] {
+        assert law.rules.contains(2, law.rules.charges(law.rules.overtake_with(true, b))) == !b
+    }
+}
+
+test "a pass needs room" {
+    for b in [false, true] {
+        assert law.rules.contains(2, law.rules.charges(law.rules.overtake_with(b, true))) == !b
+    }
+}
+
+test "do not pass a vehicle signalling right" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                3,
+                law.rules.charges(law.rules.with_move(law.rules.move_overtake(true, .Right, b))),
+            )
+            == b
+    }
+}
+
+test "leave room for oncoming traffic" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                4,
+                law.rules.charges(law.rules.with_priority(law.rules.pri_oncoming(true, b))),
+            )
+            == !b
+    }
+}
+
+test "downhill gives way to uphill" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                5,
+                law.rules.charges(law.rules.with_priority(law.rules.pri_downhill(b))),
+            )
+            == !b
+    }
+}
+
+test "obey the officer first" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                6,
+                law.rules.charges(law.rules.with_road(law.rules.road_officer(true, b))),
+            )
+            == !b
+    }
+}
+
+test "stop at a red light" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                7,
+                law.rules.charges(law.rules.with_road(law.rules.road_signal(b))),
+            )
+            == b
+    }
+}
+
+test "obey a prohibitive sign" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                8,
+                law.rules.charges(law.rules.with_road(law.rules.road_sign(b))),
+            )
+            == b
+    }
+}
+
+test "obey a road marking" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                9,
+                law.rules.charges(law.rules.with_road(law.rules.road_marking(b))),
+            )
+            == b
+    }
+}
+
+// Pasal 103 and 104 ayat (3): what an officer directs replaces the signal, the
+// sign and the marking, but only for a driver who obeys it.
+test "an obeyed officer outranks a red light" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                7,
+                law.rules.charges(law.rules.with_road(law.rules.road_officer_signal(b, true))),
+            )
+            == !b
+    }
+}
+
+test "an obeyed officer outranks a sign" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                8,
+                law.rules.charges(law.rules.with_road(law.rules.road_officer_sign(b, true))),
+            )
+            == !b
+    }
+}
+
+test "an obeyed officer outranks a marking" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                9,
+                law.rules.charges(law.rules.with_road(law.rules.road_officer_marking(b, true))),
+            )
+            == !b
+    }
+}
+
+test "signal before turning" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                10,
+                law.rules.charges(law.rules.with_move(law.rules.move_turn(true, b))),
+            )
+            == !b
+    }
+}
+
+test "signal before changing lane" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                11,
+                law.rules.charges(law.rules.with_move(law.rules.move_lane_change(true, b))),
+            )
+            == !b
+    }
+}
+
+test "bike driver must wear helmet" {
+    for b in [false, true] {
+        assert law.rules.contains(12, law.rules.charges(law.rules.with_bike(0, b, true))) == !b
+    }
+}
+
+test "pillion must wear helmet" {
+    for b in [false, true] {
+        assert law.rules.contains(13, law.rules.charges(law.rules.with_bike(1, true, b))) == !b
+    }
+}
+
+test "one pillion without a sidecar" {
+    assert law.rules.passenger_counts_ok()
+}
+
+test "seatbelt in a cabin" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                15,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_seatbelt(b, true))),
+            )
+            == !b
+    }
+}
+
+test "seatbelt without a cabin" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                16,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_seatbelt(b, false))),
+            )
+            == !b
+    }
+}
+
+// Pasal 106 ayat (7): an open four-wheeler asks for a seatbelt and a helmet, so
+// a belted driver without one is still charged.
+test "an open four wheeler needs a helmet" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                16,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_open_helmet(b))),
+            )
+            == !b
+    }
+}
+
+test "no phone while driving" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                17,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_phone(b))),
+            )
+            == b
+    }
+}
+
+test "give way to a pedestrian" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                18,
+                law.rules.charges(law.rules.with_priority(law.rules.pri_pedestrian(true, b))),
+            )
+            == !b
+    }
+}
+
+test "lights at night" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                19,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_lights(true, b))),
+            )
+            == !b
+    }
+}
+
+test "bike lights by day" {
+    for b in [false, true] {
+        assert law.rules.contains(20, law.rules.charges(law.rules.with_bike_lights(b))) == !b
+    }
+}
+
+test "fifty is allowed in a city" {
+    assert !law.rules.contains(21, law.rules.charges(law.rules.with_move(law.rules.move_speed(50))))
+}
+
+test "fifty one is speeding" {
+    assert law.rules.contains(21, law.rules.charges(law.rules.with_move(law.rules.move_speed(51))))
+}
+
+test "carry a licence" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                22,
+                law.rules.charges(law.rules.with_docs(law.rules.docs_sim(b))),
+            )
+            == !b
+    }
+}
+
+test "carry a registration" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                23,
+                law.rules.charges(law.rules.with_docs(law.rules.docs_stnk(b))),
+            )
+            == !b
+    }
+}
+
+test "carry a test certificate" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                24,
+                law.rules.charges(law.rules.with_docs(law.rules.docs_kir(b))),
+            )
+            == !b
+    }
+}
+
+test "stop at a closed crossing" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                25,
+                law.rules.charges(law.rules.with_road(law.rules.road_railway(b))),
+            )
+            == b
+    }
+}
+
+// Pasal 114 huruf b: a train coming stops the crossing even with the barrier up.
+test "a train stops the crossing" {
+    for b in [false, true] {
+        assert law.rules.contains(25, law.rules.charges(law.rules.crossing_with(false, b))) == b
+    }
+}
+
+// Pasal 114 huruf c: the vehicle already on the crossing goes first.
+test "the crossing belongs to the vehicle on it" {
+    for b in [false, true] {
+        assert law.rules.contains(54, law.rules.charges(law.rules.crossing_in_use(true, b))) == !b
+    }
+}
+
+// Pasal 112 ayat (3): at a signal, a left turn waits for a sign or an arrow.
+test "a left turn waits for its signal" {
+    for b in [false, true] {
+        assert law.rules.contains(53, law.rules.charges(law.rules.red_left_turn(b))) == !b
+    }
+}
+
+test "no racing" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                26,
+                law.rules.charges(law.rules.with_move(law.rules.move_racing(b))),
+            )
+            == b
+    }
+}
+
+test "mark a breakdown" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                27,
+                law.rules.charges(law.rules.with_move(law.rules.move_stop_emergency(true, b))),
+            )
+            == !b
+    }
+}
+
+// Pasal 121 ayat (2): the duty to set out a warning does not reach a motorcycle
+// without a sidecar, and does reach one with a sidecar.
+test "a bike needs no triangle" {
+    for s in [false, true] {
+        assert law.rules.contains(27, law.rules.charges(law.rules.bike_stop_emergency(s, false)))
+            == s
+    }
+}
+
+test "stay after a crash" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                28,
+                law.rules.charges(law.rules.with_move(law.rules.move_accident(b))),
+            )
+            == b
+    }
+}
+
+test "park where it is allowed" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                29,
+                law.rules.charges(law.rules.with_move(law.rules.move_stopping(true, b))),
+            )
+            == !b
+    }
+}
+
+// Pasal 118: stopping is lawful except in three places, and each one is charged
+// on its own.
+test "a toll road forbids stopping" {
+    for b in [false, true] {
+        assert law.rules.contains(29, law.rules.charges(law.rules.car_stopping(b, false, false)))
+            == b
+    }
+}
+
+test "a no stopping place forbids stopping" {
+    for b in [false, true] {
+        assert law.rules.contains(29, law.rules.charges(law.rules.car_stopping(false, b, false)))
+            == b
+    }
+}
+
+test "a dangerous place forbids stopping" {
+    for b in [false, true] {
+        assert law.rules.contains(29, law.rules.charges(law.rules.car_stopping(false, false, b)))
+            == b
+    }
+}
+
+// Pasal 116 ayat (2): each stated ground asks for the brake, and slowing answers
+// it. Ayat (1), slowing where a warning sign stands, needs the warning's duty,
+// which this slice does not carry.
+test "slow before a stated hazard" {
+    for h in law.rules.Hazard.values() {
+        assert law.rules.contains(55, law.rules.charges(law.rules.hazard_ahead(h, false)))
+            == law.rules.stated_hazard(h)
+    }
+}
+
+test "a slowing driver answers the hazard" {
+    assert !law.rules.contains(55, law.rules.charges(law.rules.hazard_ahead(.Rain, true)))
+}
+
+// Pasal 119 ayat (2): a bus stopped to take passengers stops the traffic behind.
+test "a stopped bus stops the traffic behind" {
+    for b in [false, true] {
+        assert law.rules.contains(56, law.rules.charges(law.rules.bus_stopped(b, false))) == b
+    }
+}
+
+// Pasal 106 ayat (4) huruf h: the manner of towing, fined by Pasal 287 ayat (6).
+// The procedure itself sits in an implementing regulation the corpus does not
+// carry, so the model records whether it was met.
+test "tow only as the procedure requires" {
+    for b in [false, true] {
+        assert law.rules.contains(57, law.rules.charges(law.rules.towing_with(b))) == !b
+    }
+}
+
+// Pasal 120: parking is parallel to the traffic, or at an angle to it.
+test "park in line with the traffic" {
+    for b in [false, true] {
+        assert law.rules.contains(58, law.rules.charges(law.rules.parked_in_line(b))) == !b
+    }
+}
+
+// Pasal 310 ayat (1): a collision caused by negligence, with damage to a
+// vehicle or to property, is an offence in its own right.
+test "a collision is charged under pasal 310" {
+    for b in [false, true] {
+        assert law.rules.contains(59, law.rules.charges(law.rules.collision_after(b))) == b
+    }
+}
+
+test "a collision costs six months and 1000000" {
+    assert law.rules.months_of(59) == 6
+    assert law.rules.fine_of(59) == 1000000
+}
+
+test "signal before slowing" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                30,
+                law.rules.charges(law.rules.with_move(law.rules.move_slowing(true, b))),
+            )
+            == !b
+    }
+}
+
+test "give way at an unguarded junction" {
+    for b in [false, true] {
+        assert law.rules.contains(31, law.rules.charges(law.rules.with_junction(true, false, b)))
+            == !b
+    }
+}
+
+test "give way on a roundabout" {
+    for b in [false, true] {
+        assert law.rules.contains(32, law.rules.charges(law.rules.with_junction(false, true, b)))
+            == !b
+    }
+}
+
+test "fit a number plate" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                33,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_plate(b))),
+            )
+            == !b
+    }
+}
+
+test "four wheels must be roadworthy" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                34,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_roadworthy(b))),
+            )
+            == !b
+    }
+}
+
+test "a motorcycle meets the technical rules" {
+    for b in [false, true] {
+        assert law.rules.contains(35, law.rules.charges(law.rules.with_bike_technical(b))) == !b
+    }
+}
+
+test "a car meets the technical rules" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                36,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_technical(b))),
+            )
+            == !b
+    }
+}
+
+test "no accessory that endangers" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                37,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_interference(b))),
+            )
+            == b
+    }
+}
+
+test "carry the four wheel kit" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                38,
+                law.rules.charges(law.rules.with_gear(law.rules.gear_spare(b))),
+            )
+            == !b
+    }
+}
+
+test "a modification forces a retest" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                39,
+                law.rules.charges(law.rules.with_move(law.rules.move_modified(b))),
+            )
+            == b
+    }
+}
+
+test "a bicycle may not hold on" {
+    for b in [false, true] {
+        assert law.rules.contains(40, law.rules.charges(law.rules.with_bicycle(b))) == b
+    }
+}
+
+test "goods follow the named road class" {
+    for b in [false, true] {
+        assert law.rules.contains(41, law.rules.charges(law.rules.with_truck_route(b))) == !b
+    }
+}
+
+test "public transport stops only where allowed" {
+    for b in [false, true] {
+        assert law.rules.contains(42, law.rules.charges(law.rules.with_bus_stop(b))) == !b
+    }
+}
+
+test "a goods vehicle does not carry people" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                43,
+                law.rules.charges(law.rules.with_load(law.rules.load_truck(false, b, true))),
+            )
+            == b
+    }
+}
+
+test "special goods meet their rules" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                44,
+                law.rules.charges(law.rules.with_load(law.rules.load_special_goods(b))),
+            )
+            == !b
+    }
+}
+
+test "goods carry a manifest" {
+    for b in [false, true] {
+        assert law.rules.contains(45, law.rules.charges(law.rules.with_truck_manifest(b))) == !b
+    }
+}
+
+test "do not overload" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                46,
+                law.rules.charges(law.rules.with_load(law.rules.load_truck(b, false, true))),
+            )
+            == b
+    }
+}
+
+test "call at the terminal" {
+    for b in [false, true] {
+        assert law.rules.contains(47, law.rules.charges(law.rules.with_bus_terminal(b))) == !b
+    }
+}
+
+test "insure the passengers" {
+    for b in [false, true] {
+        assert law.rules.contains(48, law.rules.charges(law.rules.with_bus_insurance(b, true)))
+            == !b
+    }
+}
+
+test "insure the crew" {
+    for b in [false, true] {
+        assert law.rules.contains(49, law.rules.charges(law.rules.with_bus_insurance(true, b)))
+            == !b
+    }
+}
+
+test "let the priority vehicle through" {
+    for b in [false, true] {
+        assert law.rules.contains(50, law.rules.charges(law.rules.with_priority_user(.Fire, b)))
+            == !b
+    }
+}
+
+// Pasal 134 lists seven users in order, and a plain road has none of them.
+test "fire comes before an ambulance" {
+    assert law.rules.outranks(.Fire, .Ambulance)
+}
+
+test "a funeral comes before a convoy" {
+    assert law.rules.outranks(.Funeral, .Convoy)
+}
+
+test "a plain road has no priority user" {
+    assert law.rules.PriorityUser.NoPriority is .NoPriority
+}
+
+test "no priority user outranks the fire engine" {
+    for u in law.rules.PriorityUser.values() {
+        assert !law.rules.outranks(u, .Fire)
+    }
+}
+
+// Pasal 108 ayat (3): a motorcycle, a goods vehicle and a non-motorised vehicle
+// belong in the left lane, even when they are moving faster than the traffic.
+test "a motorcycle keeps the left lane" {
+    for s in law.rules.Lane.values() {
+        assert law.rules.contains(
+                51,
+                law.rules.charges(law.rules.in_lane(
+                    law.rules.load_motorcycle(0),
+                    s,
+                    true,
+                    .NoTurn,
+                )),
+            )
+            == (s is .LaneRight)
+    }
+}
+
+test "a goods vehicle keeps the left lane" {
+    for s in law.rules.Lane.values() {
+        assert law.rules.contains(
+                51,
+                law.rules.charges(law.rules.in_lane(
+                    law.rules.load_vehicle(.Truck),
+                    s,
+                    true,
+                    .NoTurn,
+                )),
+            )
+            == (s is .LaneRight)
+    }
+}
+
+// Pasal 108 ayat (4): the right lane serves a pass, a right turn or a U-turn,
+// and otherwise only a vehicle moving faster than the traffic beside it.
+test "a slow vehicle keeps out of the right lane" {
+    for b in [false, true] {
+        assert law.rules.contains(
+                52,
+                law.rules.charges(law.rules.in_lane(
+                    law.rules.load_vehicle(.Car),
+                    .LaneRight,
+                    b,
+                    .NoTurn,
+                )),
+            )
+            == !b
+    }
+}
+
+test "the right lane serves a pass or a turn" {
+    for t in law.rules.Turn.values() {
+        assert law.rules.contains(
+                52,
+                law.rules.charges(law.rules.in_lane(
+                    law.rules.load_vehicle(.Car),
+                    .LaneRight,
+                    false,
+                    t,
+                )),
+            )
+            == !law.rules.right_lane_ground(false, t)
+    }
+}
+
+// The penalties, as the statute states them.
+test "helmet costs one month and 250000" {
+    assert law.rules.months_of(12) == 1
+    assert law.rules.fine_of(12) == 250000
+}
+
+test "a phone costs three months and 750000" {
+    assert law.rules.months_of(17) == 3
+    assert law.rules.fine_of(17) == 750000
+}
+
+test "speeding costs two months and 500000" {
+    assert law.rules.months_of(21) == 2
+    assert law.rules.fine_of(21) == 500000
+}
+
+test "no licence costs one month and 250000" {
+    assert law.rules.months_of(22) == 1
+    assert law.rules.fine_of(22) == 250000
+}
+
+test "no registration costs two months and 500000" {
+    assert law.rules.months_of(23) == 2
+    assert law.rules.fine_of(23) == 500000
+}
+
+test "racing costs a year and 3000000" {
+    assert law.rules.months_of(26) == 12
+    assert law.rules.fine_of(26) == 3000000
+}
+
+test "a closed crossing costs three months and 750000" {
+    assert law.rules.months_of(25) == 3
+    assert law.rules.fine_of(25) == 750000
+}
+
+test "leaving a crash costs three years and 75000000" {
+    assert law.rules.months_of(28) == 36
+    assert law.rules.fine_of(28) == 75000000
+}
+
+test "bike lights by day cost fifteen days and 100000" {
+    assert law.rules.days_of(20) == 15
+    assert law.rules.fine_of(20) == 100000
+}
+
+// ===========================================================================
+// The catalogue itself
+// ===========================================================================
+
+test "every rule has its own id" {
+    assert law.rules.ids_contiguous()
+}
+
+test "eight instruments are modelled" {
+    assert law.model.instrument_count() == 8
+}
+
+test "every rule names its article" {
+    assert law.rules.articles_named()
+}
+
+test "a stated penalty names its sanction" {
+    assert law.rules.sanctions_complete()
+}
+
+test "tiers follow precedence" {
+    assert law.rules.tiers_ok()
+}
+
+test "the golden corpus passes" {
+    assert law.rules.corpus_passes()
+}
+
+test "every verdict id is catalogued" {
+    assert law.rules.corpus_catalogued()
+}
+
+test "every verdict is in order" {
+    assert law.rules.corpus_sorted()
+}
+
+// ===========================================================================
+// PM 111/2015 — speed
+// ===========================================================================
+
+test "a settlement is 30" {
+    assert law.model.speed_limit(.Residential) == 30
+}
+
+test "a city is 50" {
+    assert law.model.speed_limit(.Urban) == 50
+}
+
+test "an intercity road is 80" {
+    assert law.model.speed_limit(.Intercity) == 80
+}
+
+test "a motorway is 100" {
+    assert law.model.speed_limit(.Motorway) == 100
+}
+
+test "a motorway is at least 60" {
+    assert law.model.speed_floor(.Motorway) == 60
+}
+
+test "only a motorway has a floor" {
+    assert law.model.speed_floor(.Residential) == 0
+    assert law.model.speed_floor(.Urban) == 0
+    assert law.model.speed_floor(.Intercity) == 0
+}
+
+test "a limit binds once it is signed" {
+    assert law.network.LIMIT_NEEDS_A_SIGN
+}
+
+test "four grounds lower a limit" {
+    assert law.model.ground_count() == 4
+}
+
+test "accident history is read over three years" {
+    assert law.model.ACCIDENT_WINDOW_YEARS == 3
+}
+
+// ===========================================================================
+// Perpol 5/2021 — licences
+// ===========================================================================
+
+// Pasal 35 and 36: the points a violation or a crash puts on a licence.
+test "speeding puts 5 points on the licence" {
+    assert law.rules.points_of(21) == 5
+}
+
+test "running a red light puts 5 points on the licence" {
+    assert law.rules.points_of(7) == 5
+}
+
+test "changing lane without a signal puts 1 point on the licence" {
+    assert law.rules.points_of(11) == 1
+}
+
+test "a crash with damage puts 5 points on the licence" {
+    assert law.rules.points_of(59) == 5
+}
+
+test "leaving a crash puts 10 points on the licence" {
+    assert law.rules.points_of(28) == 10
+}
+
+test "a rule with no penalty puts no points on the licence" {
+    assert !(law.rules.points_of(1) != 0 || law.rules.points_of(52) != 0)
+}
+
+test "twelve points hold the licence" {
+    assert law.licence.HELD_AT_POINTS == 12
+}
+
+test "eighteen points revoke the licence" {
+    assert law.licence.REVOKED_AT_POINTS == 18
+}
+
+test "a car licence covers 3500 kg" {
+    assert law.model.sim_max_weight(.A) == 3500
+}
+
+test "a bus licence has no weight ceiling" {
+    assert law.model.sim_max_weight(.BI) == 0
+}
+
+test "a motorcycle licence covers 250 cc" {
+    assert law.model.sim_max_cc(.C) == 250
+}
+
+test "the middle motorcycle licence covers 500 cc" {
+    assert law.model.sim_max_cc(.CI) == 500
+}
+
+test "the large motorcycle licence has no ceiling" {
+    assert law.model.sim_max_cc(.CII) == 0
+}
+
+test "a motorcycle licence requires 17" {
+    assert law.model.min_age(.C) == 17
+}
+
+test "a light car licence requires 17" {
+    assert law.model.min_age(.A) == 17
+}
+
+test "a big truck licence requires 21" {
+    assert law.model.min_age(.BII) == 21
+}
+
+test "a public big truck licence requires 23" {
+    assert law.model.min_age(.BIIGeneral) == 23
+}
+
+test "only the international licence has no age" {
+    assert law.model.no_age_classes()
+}
+
+test "a licence lasts five years" {
+    assert law.model.sim_validity_months(.A) == 60
+}
+
+test "an international licence lasts three years" {
+    assert law.model.sim_validity_months(.International) == 36
+}
+
+test "a light car licence covers a 1500 kg car" {
+    assert law.model.sim_covers_vehicle(.A, 1500, 0)
+}
+
+test "a light car licence stops at 3500 kg" {
+    assert !law.model.sim_covers_vehicle(.A, 4000, 0)
+}
+
+test "a motorcycle licence covers a 250 cc bike" {
+    assert law.model.sim_covers_vehicle(.C, 200, 250)
+}
+
+test "a motorcycle licence stops at 250 cc" {
+    assert !law.model.sim_covers_vehicle(.C, 200, 400)
+}
+
+test "a big licence has no weight ceiling" {
+    assert law.model.sim_covers_vehicle(.BI, 12000, 0)
+}
+
+test "a personal licence is not for public carrying" {
+    assert !law.model.sim_public(.A)
+    assert !law.model.sim_public(.C)
+}
+
+test "a general licence is for public carrying" {
+    assert law.model.sim_public(.AGeneral)
+    assert law.model.sim_public(.BIGeneral)
+}
+
+test "four requirements precede a licence" {
+    assert law.licence.requirements_count() == 4
+}
+
+test "health has two parts" {
+    assert law.licence.health_check_count() == 2
+}
+
+test "physical health has three checks" {
+    assert law.licence.PHYSICAL_PARTS == 3
+}
+
+test "psychological health has three aspects" {
+    assert law.licence.PSYCHOLOGICAL_PARTS == 3
+}
+
+test "a doctor letter lasts fourteen days" {
+    assert law.licence.DOCTOR_LETTER_DAYS == 14
+}
+
+test "a psychology letter lasts six months" {
+    assert law.licence.PSYCH_LETTER_MONTHS == 6
+}
+
+test "a test has three stages" {
+    assert law.licence.TEST_STAGES == 3
+}
+
+test "the pass mark is 70" {
+    assert law.licence.PASS_MARK == 70
+}
+
+test "two retakes within fourteen days" {
+    assert law.licence.RETAKES == 2
+    assert law.licence.RETAKE_WINDOW_DAYS == 14
+}
+
+test "the theory paper has two languages" {
+    assert law.licence.THEORY_LANGUAGES == 2
+}
+
+test "upgrading a class needs twelve months" {
+    assert law.licence.UPGRADE_HOLDING_MONTHS == 12
+}
+
+test "issuing a licence runs five steps" {
+    assert law.licence.ISSUE_STEPS == 5
+}
+
+test "the international licence needs a national one" {
+    assert law.licence.INTERNATIONAL_NEEDS_NATIONAL_LICENCE
+}
+
+// ===========================================================================
+// PP 79/2013 — the road network
+// ===========================================================================
+
+test "a road has one of four functions" {
+    assert law.network.function_count() == 4
+}
+
+test "an artery carries the longest trips" {
+    assert law.network.carries_long_distance(.Arteri)
+    assert !law.network.carries_long_distance(.Lokal)
+}
+
+test "class one takes a ten tonne axle" {
+    assert law.model.class_max_axle(.ClassI) == 10
+}
+
+test "class two takes an eight tonne axle" {
+    assert law.model.class_max_axle(.ClassII) == 8
+}
+
+test "a class three road is narrower" {
+    assert law.model.class_max_width(.ClassIII) == 2100
+}
+
+test "class one takes an eighteen metre vehicle" {
+    assert law.model.class_max_length(.ClassI) == 18000
+}
+
+test "class two takes a twelve metre vehicle" {
+    assert law.model.class_max_length(.ClassII) == 12000
+}
+
+test "a class three road is lower" {
+    assert law.model.class_max_height(.ClassIII) == 3500
+}
+
+test "a class one road takes more than a class three" {
+    assert law.network.class_admits_more()
+}
+
+test "a road class is published on a sign" {
+    assert law.network.CLASS_IS_SIGNED
+}
+
+// ===========================================================================
+// PM 13/2014 — signs
+// ===========================================================================
+
+test "there are four sign families" {
+    assert law.model.sign_count() == 4
+}
+
+test "a warning sign is yellow with a black border" {
+    assert law.model.sign_base(.Warning) == .Yellow
+    assert law.model.sign_border(.Warning) == .Black
+}
+
+test "a prohibition sign is white with a red border" {
+    assert law.model.sign_base(.Prohibition) == .White
+    assert law.model.sign_border(.Prohibition) == .Red
+}
+
+test "a command sign is blue with white marks" {
+    assert law.model.sign_base(.Command) == .Blue
+    assert law.model.sign_symbol(.Command) == .White
+}
+
+test "a guidance sign is green with white marks" {
+    assert law.model.sign_base(.Guidance) == .Green
+    assert law.model.sign_symbol(.Guidance) == .White
+}
+
+test "a temporary warning sign is orange" {
+    assert law.model.sign_base_temporary(.Warning) == .Orange
+}
+
+test "an end of prohibition sign has a black border" {
+    assert law.model.sign_border_end_of_ban() == .Black
+}
+
+test "a sign stands sixty centimetres off the shoulder" {
+    assert law.network.SHOULDER_CLEARANCE_CM == 60
+}
+
+test "a median sign stands thirty centimetres off the edge" {
+    assert law.network.MEDIAN_CLEARANCE_CM == 30
+}
+
+test "a leaf comes in four sizes" {
+    assert law.network.LEAF_SIZES == 4
+}
+
+test "every leaf carries the transport logo" {
+    assert law.network.LEAF_NEEDS_LOGO
+}
+
+test "a national route number is a hexagon" {
+    assert law.network.route_number_sides(true) == 6
+}
+
+test "a tourism sign is brown" {
+    assert law.network.tourism_base_is_brown() == .Brown
+}
+
+// ---------------------------------------------------------------------------
+// PM 13/2014 — the catalogue: every sign the seven Lampiran tables list
+// ---------------------------------------------------------------------------
+
+test "the catalogue holds 347 signs" {
+    assert law.signs.sign_count() == 347
+}
+
+test "the conventional tables hold 283 signs" {
+    assert law.signs.conventional_count() == 283
+}
+
+test "the electronic table holds 64 piktograms" {
+    assert law.signs.count_table(.Elektronik) == 64
+}
+
+test "each sign table holds its stated number" {
+    for t in law.signs.Table.values() {
+        assert law.signs.count_table(t) == law.signs.table_size(t)
+    }
+}
+
+test "the catalogue has 72 groups" {
+    assert law.signs.catalogue().len() == 72
+}
+
+test "each group holds the number of signs the regulation lists" {
+    for g in law.signs.catalogue() { assert g.signs.len() == g.size }
+}
+
+test "every sign has a meaning" {
+    for g in law.signs.catalogue() {
+        for s in g.signs { assert !s.meaning.is_empty() }
+    }
+}
+
+test "every sign sits in its family" {
+    for g in law.signs.catalogue() {
+        assert law.signs.family_of(g.table).unwrap_or(g.family) == g.family
+    }
+}
+
+test "every code starts with its table" {
+    for g in law.signs.catalogue() {
+        for s in g.signs { assert s.code.starts_with("${g.table.name()}-") }
+    }
+}
+
+test "no code appears twice" {
+    let codes: Vec<str> = []
+    for g in law.signs.catalogue() {
+        for s in g.signs {
+            assert !codes.contains(s.code)
+            codes.push(s.code.clone())
+        }
+    }
+}
+
+test "the papan tambahan has five kinds" {
+    assert law.signs.supplements().len() == 5
+}
+
+test "the catalogue holds 158 warning signs" {
+    assert law.signs.count_family(.Warning) == 158
+}
+
+test "the catalogue holds 66 prohibition signs" {
+    assert law.signs.count_family(.Prohibition) == 66
+}
+
+test "the catalogue holds 43 command signs" {
+    assert law.signs.count_family(.Command) == 43
+}
+
+test "the catalogue holds 80 guidance signs" {
+    assert law.signs.count_family(.Guidance) == 80
+}
+
+test "the four families cover every sign" {
+    assert law.signs.count_family(.Warning)
+            + law.signs.count_family(.Prohibition)
+            + law.signs.count_family(.Command)
+            + law.signs.count_family(.Guidance)
+        == law.signs.sign_count()
+}
+
+test "a prohibition sign binds the driver" {
+    assert law.signs.binds_driver(.Prohibition)
+}
+
+test "a command sign binds the driver" {
+    assert law.signs.binds_driver(.Command)
+}
+
+test "a warning sign states no duty" {
+    assert !law.signs.binds_driver(.Warning)
+}
+
+test "a guidance sign states no duty" {
+    assert !law.signs.binds_driver(.Guidance)
+}
+
+// ---------------------------------------------------------------------------
+// PM 13/2014 — the operative rule each sign posts, and the charge it produces
+// ---------------------------------------------------------------------------
+
+test "the catalogue posts 109 duties" {
+    assert law.signs.duty_count() == 109
+}
+
+test "every binding sign posts a duty" {
+    for g in law.signs.catalogue() {
+        for s in g.signs { assert law.signs.binds_driver(g.family) == !(s.duty is .NoDuty) }
+    }
+}
+
+test "a no stopping sign posts no stopping" {
+    assert law.signs.posted("III-3a") is .NoStopping
+}
+
+test "a no parking sign posts no parking" {
+    assert law.signs.posted("III-3b") is .NoParking
+}
+
+test "a no left turn sign posts no left turn" {
+    assert law.signs.posted("III-4b") is .NoLeftTurn
+}
+
+test "a stop sign posts a stop" {
+    assert law.signs.posted("III-1a") is .Stop
+}
+
+test "a give way sign posts give way" {
+    assert law.signs.posted("III-1b") is .GiveWay
+}
+
+test "a keep left sign posts keep left" {
+    assert law.signs.posted("IV-1a") is .KeepLeft
+}
+
+test "a no entry sign posts no entry" {
+    assert law.signs.posted("III-2a1") is .NoEntry(_)
+}
+
+test "a max speed sign posts 50" {
+    assert law.signs.max_speed_limit(law.signs.posted("III-4h")) == 50
+}
+
+test "a min speed sign posts 50" {
+    assert law.signs.min_speed_limit(law.signs.posted("IV-4")) == 50
+}
+
+test "a no right turn sign posts no right turn" {
+    assert law.signs.same_duty_kind(law.signs.posted("III-4c"), .NoRightTurn)
+}
+
+test "a no u turn sign posts no u turn" {
+    assert law.signs.same_duty_kind(law.signs.posted("III-4e"), .NoUTurn)
+}
+
+test "a no overtaking sign posts no overtaking" {
+    assert law.signs.same_duty_kind(law.signs.posted("III-4d"), .NoOvertaking)
+}
+
+test "a keep right sign posts keep right" {
+    assert law.signs.same_duty_kind(law.signs.posted("IV-1b"), .KeepRight)
+}
+
+test "a turn left sign posts turn left" {
+    assert law.signs.same_duty_kind(law.signs.posted("IV-1c"), .TurnLeft)
+}
+
+test "a roundabout sign posts roundabout" {
+    assert law.signs.same_duty_kind(law.signs.posted("IV-1f"), .Roundabout)
+}
+
+test "a chain sign posts use chains" {
+    assert law.signs.same_duty_kind(law.signs.posted("IV-5"), .UseChains)
+}
+
+test "a bus lane sign posts a bus lane" {
+    assert law.signs.same_duty_kind(law.signs.posted("IV-6a2"), .UseLane(.Bus))
+}
+
+test "a warning sign posts no rule" {
+    assert law.signs.posted("II-1a") is .NoDuty
+}
+
+test "a guidance sign posts no rule" {
+    assert law.signs.posted("V-1a") is .NoDuty
+}
+
+test "stopping at a no stopping sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.NoStopping, true)))
+}
+
+test "driving past a no stopping sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.NoStopping, false)))
+}
+
+test "stopping without a no stopping sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.NoDuty, true)))
+}
+
+test "an emergency stop at a no stopping sign is not charged" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_stopping_emergency(.NoStopping, true)),
+    )
+}
+
+test "a no stopping sign costs two months and 500000" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.NoStopping, true)))
+    assert law.rules.months_of(8) == 2
+    assert law.rules.fine_of(8) == 500000
+}
+
+test "parking at a no parking sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_parking(.NoParking, true)))
+}
+
+test "a brief stop at a no parking sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_parking(.NoParking, false)))
+}
+
+test "turning left at a no left turn sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_turn(.NoLeftTurn, .TurnLeft)))
+}
+
+test "turning right at a no left turn sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_turn(.NoLeftTurn, .TurnRight)))
+}
+
+test "turning back at a no u turn sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_turn(.NoUTurn, .TurnBack)))
+}
+
+test "overtaking at a no overtaking sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_overtaking(.NoOvertaking, true)))
+}
+
+test "not overtaking at a no overtaking sign is not charged" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_overtaking(.NoOvertaking, false)),
+    )
+}
+
+test "exceeding a 40 sign at 50 is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_speed(.MaxSpeed(40), 50)))
+}
+
+test "driving at 30 past a 40 sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_speed(.MaxSpeed(40), 30)))
+}
+
+test "driving below a 50 minimum is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_speed(.MinSpeed(50), 40)))
+}
+
+test "driving at a 50 minimum is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_speed(.MinSpeed(50), 50)))
+}
+
+test "keeping right at a keep left sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_side(.KeepLeft, .Right)))
+}
+
+test "keeping left at a keep left sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_side(.KeepLeft, .Left)))
+}
+
+test "entering a no car sign in a car is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_vehicle(.NoEntry([.Car]), .Car)))
+}
+
+test "a truck may pass a no car sign" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_vehicle(.NoEntry([.Car]), .Truck)),
+    )
+}
+
+test "a motorcycle is charged at a no motorcycle sign" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_vehicle(.NoEntry([.Motorcycle]), .Motorcycle)),
+    )
+}
+
+test "a motorcycle may pass a non motorized ban" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_vehicle(.NoEntry([.NonMotorized]), .Motorcycle)),
+    )
+}
+
+test "a bicycle is charged at a non motorized ban" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_vehicle(.NoEntry([.NonMotorized]), .Bicycle)),
+    )
+}
+
+test "a car is charged at a no entry sign" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_vehicle(.NoEntry([.Any]), .Car)))
+}
+
+test "passing a stop sign without stopping is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.Stop, false)))
+}
+
+test "stopping at a stop sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.Stop, true)))
+}
+
+test "failing to yield at a give way sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_priority(.GiveWay, false)))
+}
+
+test "yielding at a give way sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_priority(.GiveWay, true)))
+}
+
+test "driving without chains at a chain sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_chains(.UseChains, false)))
+}
+
+test "a 45 tonne vehicle at a 5 tonne sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_weight(.WeightLimit(5), 45000)))
+}
+
+test "a 4 tonne vehicle at a 5 tonne sign is not charged" {
+    assert !law.rules.contains(8, law.rules.charges(law.rules.sign_weight(.WeightLimit(5), 4000)))
+}
+
+test "a bus out of its lane at a bus lane sign is charged" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_lane_vehicle(.UseLane(.Bus), .Bus, false)),
+    )
+}
+
+test "a bus in its lane at a bus lane sign is not charged" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_lane_vehicle(.UseLane(.Bus), .Bus, true)),
+    )
+}
+
+test "following 20 metres at a 50 metre sign is charged" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_following(.NoCloseFollowing(50), 20)),
+    )
+}
+
+test "following 60 metres at a 50 metre sign is not charged" {
+    assert !law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_following(.NoCloseFollowing(50), 60)),
+    )
+}
+
+test "a 4 3 metre vehicle at a 4 2 metre sign is charged" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_size(
+            .DimensionLimit { width: 2500, length: 18000, height: 4200, axle: 10 },
+            1800,
+            4500,
+            4300,
+            1500,
+        )),
+    )
+}
+
+test "a 10 metre vehicle at a 9 metre sign is charged" {
+    assert law.rules.contains(
+        8,
+        law.rules.charges(law.rules.sign_size(.LengthLimit(9), 1800, 10000, 1500, 1500)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// PM 13/2014 — where a sign hangs, and what it must carry
+// ---------------------------------------------------------------------------
+
+test "a sign hangs between 175 and 265 centimetres" {
+    assert law.network.SIGN_MIN_HEIGHT_CM == 175
+    assert law.network.SIGN_MAX_HEIGHT_CM == 265
+}
+
+test "an overhead sign hangs at least 500 centimetres" {
+    assert law.network.OVERHEAD_MIN_HEIGHT_CM == 500
+}
+
+test "a chevron hangs at 120 centimetres" {
+    assert law.network.CHEVRON_HEIGHT_CM == 120
+}
+
+test "a warning sign stands before the hazard" {
+    assert law.network.WARNING_STANDS_BEFORE_THE_HAZARD
+}
+
+test "a warning sign stands 180 metres before a hazard over 100" {
+    assert law.network.warning_distance_m(120) == 180
+}
+
+test "a warning sign stands 100 metres at 100" {
+    assert law.network.warning_distance_m(100) == 100
+}
+
+test "a warning sign stands 100 metres before a hazard over 80" {
+    assert law.network.warning_distance_m(90) == 100
+}
+
+test "a warning sign stands 80 metres at 80" {
+    assert law.network.warning_distance_m(80) == 80
+}
+
+test "a warning sign stands 80 metres before a hazard over 60" {
+    assert law.network.warning_distance_m(70) == 80
+}
+
+test "a warning sign stands 50 metres before a hazard at 60" {
+    assert law.network.warning_distance_m(60) == 50
+}
+
+test "a parking ban runs 30 metres" {
+    assert law.network.PARKING_BAN_EXTENT_M == 30
+}
+
+test "a prohibition starts where the ban starts" {
+    assert law.network.PROHIBITION_STARTS_AT_THE_BAN
+}
+
+test "a command stands at the start or end of the order" {
+    assert law.network.COMMAND_STANDS_AT_THE_ORDER
+}
+
+test "a supplement sits 5 to 10 centimetres below the leaf" {
+    assert law.network.SUPPLEMENT_GAP_MIN_CM == 5
+    assert law.network.SUPPLEMENT_GAP_MAX_CM == 10
+}
+
+test "a supplement is twice as wide as it is tall" {
+    assert law.network.SUPPLEMENT_RATIO_TALL * 2 == law.network.SUPPLEMENT_RATIO_WIDE
+}
+
+test "a supplement is white with a black border" {
+    assert law.network.supplement_base() == .White
+    assert law.network.supplement_border() == .Black
+}
+
+test "a supplement is not allowed on five kinds of sign" {
+    assert law.network.SUPPLEMENT_FORBIDDEN_COUNT == 5
+}
+
+test "a pole carries at most two leaves" {
+    assert law.network.MAX_LEAVES_PER_POLE == 2
+}
+
+test "a sign is maintained every six months" {
+    assert law.network.MAINTENANCE_MONTHS == 6
+}
+
+test "a sign is removed after five years" {
+    assert law.network.TECHNICAL_LIFE_YEARS == 5
+}
+
+test "a sign may not be obstructed" {
+    assert law.network.SIGN_MAY_NOT_BE_OBSTRUCTED
+}
+
+test "a small leaf is for 30" {
+    assert law.network.leaf_size_for(30) == .LeafSmall
+}
+
+test "a medium leaf is for 60" {
+    assert law.network.leaf_size_for(60) == .LeafMedium
+}
+
+test "a large leaf is for 80" {
+    assert law.network.leaf_size_for(80) == .LeafLarge
+}
+
+test "a very large leaf is for more than 80" {
+    assert law.network.leaf_size_for(100) == .LeafVeryLarge
+}
+
+// ===========================================================================
+// UU 22/2009 — the vehicle
+// ===========================================================================
+
+test "a private car needs no periodic test" {
+    assert !law.vehicle.needs_periodic_test(.PassengerCar)
+}
+
+test "a motorcycle needs no periodic test" {
+    assert !law.vehicle.needs_periodic_test(.Motorcycle)
+}
+
+test "a bus needs a periodic test" {
+    assert law.vehicle.needs_periodic_test(.Bus)
+}
+
+test "a goods vehicle needs a periodic test" {
+    assert law.vehicle.needs_periodic_test(.GoodsVehicle)
+}
+
+test "a public car needs a periodic test" {
+    assert law.vehicle.needs_periodic_test_when_public(.PassengerCar, true)
+}
+
+test "a type test comes before registration" {
+    assert law.vehicle.TYPE_TEST_BEFORE_REGISTRATION
+}
+
+test "a four wheel kit has five parts" {
+    assert law.vehicle.kit_count() == 5
+}
+
+test "a motorcycle kit is a helmet" {
+    assert law.vehicle.MOTORCYCLE_KIT_IS_HELMET
+}
+
+test "a motorcycle has nine technical items" {
+    assert law.vehicle.bike_item_count() == 9
+}
+
+test "a four wheel vehicle has seventeen technical items" {
+    assert law.vehicle.car_item_count() == 17
+}
+
+test "no accessory may endanger traffic" {
+    assert !law.vehicle.accessory_allowed(true)
+    assert law.vehicle.accessory_allowed(false)
+}
+
+test "registration issues two documents" {
+    assert law.vehicle.REGISTRATION_DOCUMENTS == 2
+}
+
+test "a plate carries three fields" {
+    assert law.vehicle.PLATE_FIELDS == 3
+}
+
+// ===========================================================================
+// PP 37/2017 — safety management
+// ===========================================================================
+
+test "there are five pillars" {
+    assert law.safety.pillar_count() == 5
+}
+
+test "a national safety plan runs twenty years" {
+    assert law.safety.PLAN_YEARS == 20
+}
+
+test "a national safety plan is reviewed every five years" {
+    assert law.safety.PLAN_REVIEW_YEARS == 5
+}
+
+test "a regional action plan runs five years" {
+    assert law.safety.ACTION_PLAN_YEARS == 5
+}
+
+test "a regional action plan is reviewed every year" {
+    assert law.safety.ACTION_PLAN_REVIEW_YEARS == 1
+}
+
+test "implementation is reviewed every three months" {
+    assert law.safety.IMPLEMENTATION_REVIEW_MONTHS == 3
+}
+
+test "a safety system has ten elements" {
+    assert law.safety.element_count() == 10
+}
+
+test "a safety system is due three months after the permit" {
+    assert law.safety.SYSTEM_DEADLINE_MONTHS == 3
+}
+
+test "safety review runs every three months" {
+    assert law.safety.REVIEW_INTERVAL_MONTHS == 3
+}
+
+test "two ratios measure safety" {
+    assert law.safety.PERFORMANCE_RATIOS == 2
+}
+
+test "five kinds of action carry the plan" {
+    assert law.safety.action_count() == 5
+}
+
+// ===========================================================================
+// PP 30/2021 and UU 22/2009 — service and land use
+// ===========================================================================
+
+test "three kinds of development need an analysis" {
+    assert law.service.development_count() == 3
+}
+
+test "a national road puts approval with the minister" {
+    assert law.service.same_authority(law.service.approval_authority(true, false), .Minister)
+}
+
+test "a provincial road puts approval with the governor" {
+    assert law.service.same_authority(law.service.approval_authority(false, true), .Governor)
+}
+
+test "a local road puts approval with the regent" {
+    assert law.service.same_authority(law.service.approval_authority(false, false), .Regent)
+}
+
+test "the developer pays for the analysis" {
+    assert law.service.ANALYSIS_IS_DEVELOPER_DUTY
+}
+
+test "a high impact development needs a full document" {
+    assert law.service.needs_full_document(true)
+    assert !law.service.needs_full_document(false)
+}
+
+test "a warning is issued three times for thirty days" {
+    assert law.service.WARNINGS == 3
+    assert law.service.WARNING_DAYS == 30
+}
+
+test "a terminal is trialled one month before opening" {
+    assert law.service.TERMINAL_TRIAL_MONTHS == 1
+}
+
+test "a route calls at its terminal" {
+    assert law.service.terminal_on_route(false)
+    assert !law.service.terminal_on_route(true)
+}
+
+test "a passenger carries three papers" {
+    assert law.service.passenger_paper_count() == 3
+}
+
+test "a goods shipment carries two papers" {
+    assert law.service.goods_paper_count() == 2
+}
+
+test "insurance covers four things" {
+    assert law.service.INSURANCE_COVER_COUNT == 4
+}
+
+// ===========================================================================
+// UU 28/2014 — copyright, and why this corpus may be stored
+// ===========================================================================
+
+test "a statute carries no copyright" {
+    assert law.works.STATUTE_IS_EXEMPT
+}
+
+test "five kinds of work are exempt" {
+    assert law.works.exempt_count() == 5
+}
+
+test "copyright lasts seventy years after the author" {
+    assert law.works.TERM_AFTER_AUTHOR_DIES == 70
+}
+
+test "a legal entity gets fifty years" {
+    assert law.works.TERM_FOR_LEGAL_ENTITY == 50
+}
+
+test "applied art gets twenty five years" {
+    assert law.works.TERM_FOR_APPLIED_ART == 25
+}
+
+test "an unknown author gets fifty years" {
+    assert law.works.TERM_FOR_UNKNOWN_AUTHOR == 50
+}
+
+test "traditional culture has no term" {
+    assert law.works.TERM_FOR_TRADITIONAL_CULTURE == 0
+}
+
+test "the longest term is seventy years" {
+    assert law.works.LONGEST_TERM == 70
+}

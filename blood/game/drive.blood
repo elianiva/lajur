@@ -1,0 +1,1900 @@
+// lajur — the driving model the game runs on.
+//
+// The street, the traffic, the speed ceiling and the verdict are all decided
+// here; `laws_tests.blood` holds the claims that matter. TypeScript draws the result.
+//
+// The road is the world's (world.blood): the car drives a route along the
+// lattice of main roads, one leg per road, and the zone, so the ceiling, is
+// the class of the road it is on. Any leg can be asked for by its crossing
+// alone, so the renderer streams the town around it and never owns a copy.
+//
+// Units are integers so the laws have something to hold:
+//   distance  centimetres       speed  centimetres per second
+//   time      ticks of 1/60 s   gap    centimetres ahead of the player
+//   curvature centidegrees per metre
+namespace game.drive
+
+// ===========================================================================
+// The road
+//
+// Indonesian arterials are two-way and undivided: two lanes each way, a white
+// centre line, no median, and buildings a pavement's width off the kerb.
+// ===========================================================================
+
+@derive(Copy, Eq, std.Variants, wire.Wire)
+pub enum Lane {
+    Inner // beside the centre line
+    Outer // beside the kerb
+}
+
+@derive(Copy, Eq, std.Variants)
+pub enum Dir {
+    Left
+    Right
+}
+
+/// A cheap integer hash. Everything random in the model is a function of an index
+/// and the seed, so nothing has to be carried or reproduced.
+@overflow(wrap)
+pub fn mix(id: u32, tick: u32) -> u32 { (id + 1) * 2654435761 + tick * 40503 }
+
+// ===========================================================================
+// The route
+//
+// The road the player drives is the world's own. A leg is one road of the
+// lattice, from the crossing at (i, j) toward a compass direction: 0 north,
+// 1 east, 2 south, 3 west, clockwise as the map is drawn. At the far crossing
+// the route takes the next leg, so the town drawn around the car is the town
+// the lab shows.
+// ===========================================================================
+
+/// A collector inside a cell is a leg too: the collector across cell (ci, cj),
+/// from its parameter t0 to the next place a road meets it, the other
+/// collector's crossing or the main road at the cell's side. dir 0 or 2 runs
+/// the collector across u, the way v shrinks or grows; 1 or 3 the one across
+/// v, the way u grows or shrinks: the compass of the lattice.
+@derive(Copy, Eq)
+pub enum Leg {
+    Leg { i: u32, j: u32, dir: u32, length: u32 }
+    Cut { ci: u32, cj: u32, dir: u32, t0: u32, length: u32 }
+}
+
+/// The lattice names a road by its west or north crossing.
+@overflow(wrap)
+pub fn key_i(i: u32, dir: u32) -> u32 { if dir == 3 { i - 1 } else { i } }
+
+@overflow(wrap)
+pub fn key_j(j: u32, dir: u32) -> u32 { if dir == 0 { j - 1 } else { j } }
+
+pub fn eastward(dir: u32) -> bool { dir % 2 != 0 }
+
+/// The crossing a leg leads to.
+@overflow(wrap)
+pub fn next_i(i: u32, dir: u32) -> u32 { i + base.bit(dir == 1) - base.bit(dir == 3) }
+
+@overflow(wrap)
+pub fn next_j(j: u32, dir: u32) -> u32 { j + base.bit(dir == 2) - base.bit(dir == 0) }
+
+pub fn open_road(seed: u32, i: u32, j: u32, dir: u32) -> bool {
+    game.world.has_road(seed, key_i(i, dir), key_j(j, dir), eastward(dir))
+}
+
+pub fn leg_from(seed: u32, i: u32, j: u32, dir: u32) -> Leg {
+    .Leg {
+        i,
+        j,
+        dir,
+        length: game.world.road_length(seed, key_i(i, dir), key_j(j, dir), eastward(dir)),
+    }
+}
+
+pub fn leg_length(l: Leg) -> u32 {
+    match l {
+        .Leg { length, .. } => length
+        .Cut { length, .. } => length
+    }
+}
+
+pub fn class_on(l: Leg) -> game.world.Class {
+    match l {
+        .Leg { i, j, dir, .. } => game.world.road_class(key_i(i, dir), key_j(j, dir), eastward(dir))
+        .Cut { .. } => .Collector
+    }
+}
+
+pub fn zone_on(l: Leg) -> law.model.Zone { game.world.zone_of(class_on(l)) }
+
+/// An arterial has two lanes each way; every other road one.
+pub fn wide_on(l: Leg) -> bool { game.world.class_code(class_on(l)) == 1 }
+
+/// The lattice keeps its crossings at least this far apart.
+@overflow(wrap)
+pub fn shortest_leg() -> u32 { game.world.PITCH_CM - game.world.JITTER_CM * 2 }
+
+/// A turn: 0 left, 1 straight on, 2 right, 3 back the way the car came.
+@overflow(wrap)
+pub fn turn_to(dir: u32, turn: u32) -> u32 { (dir + turn + 3) % 4 }
+
+/// Whether a turn's road is there. Back the way the car came is never chosen
+/// here: it is what is left when nothing else is.
+pub fn exit_open(turn: u32, lo: bool, so: bool, ro: bool) -> bool {
+    match turn {
+        0 => lo
+        1 => so
+        _ => turn == 2 && ro
+    }
+}
+
+/// Which way to leave a crossing, given which of its roads are there: the turn
+/// the driver chose if its road is there, else straight on, left, right, and
+/// back the way the car came only when no other road leaves.
+pub fn pick_exit(want: u32, lo: bool, so: bool, ro: bool) -> u32 {
+    if exit_open(want, lo, so, ro) {
+        want
+    } else if so {
+        1
+    } else if lo {
+        0
+    } else if ro {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn exit_at(seed: u32, i: u32, j: u32, dir: u32, want: u32) -> u32 {
+    let l = turn_to(dir, 0)
+    let r = turn_to(dir, 2)
+    turn_to(
+        dir,
+        pick_exit(
+            want,
+            open_road(seed, i, j, l),
+            open_road(seed, i, j, dir),
+            open_road(seed, i, j, r),
+        ),
+    )
+}
+
+// ---- The collectors inside a cell ---------------------------------------------
+
+/// Whether dir runs the way the parameter grows: east along u, south along v.
+pub fn plus(dir: u32) -> bool { dir == 1 || dir == 2 }
+
+/// Where the collector across u (or v) of cell (i, j) sits, or 0 for none.
+pub fn cut_on(seed: u32, i: u32, j: u32, across_u: bool) -> u32 {
+    let c = game.world.cell_cuts(seed, i, j)
+    if across_u { c.uc } else { c.vc }
+}
+
+/// The next place a road meets the collector, from t0 the way dir runs: the
+/// other collector at x, if there is one ahead, else the cell's side.
+pub fn stop_ahead(t0: u32, x: u32, up: bool) -> u32 {
+    let has = x != 0
+    if up {
+        if has && t0 < x { x } else { 65536 }
+    } else if has && x < t0 {
+        x
+    } else {
+        0
+    }
+}
+
+@overflow(wrap)
+pub fn span(a: u32, b: u32) -> u32 { std.num.max(a, b) - std.num.min(a, b) }
+
+pub fn cut_end(seed: u32, ci: u32, cj: u32, dir: u32, t0: u32) -> u32 {
+    stop_ahead(t0, cut_on(seed, ci, cj, dir % 2 != 0), plus(dir))
+}
+
+pub fn cut_from(seed: u32, ci: u32, cj: u32, dir: u32, t0: u32) -> Leg {
+    let eu = dir % 2 == 0
+    let at = cut_on(seed, ci, cj, eu)
+    let f = game.world.frame_of(seed, ci, cj)
+    .Cut {
+        ci,
+        cj,
+        dir,
+        t0,
+        length: span(
+            game.world.frame_to(f, eu, at, t0),
+            game.world.frame_to(f, eu, at, cut_end(seed, ci, cj, dir, t0)),
+        ),
+    }
+}
+
+/// The collector leg running dir through parameter t, and the centimetres
+/// into it there.
+pub fn cut_through(seed: u32, ci: u32, cj: u32, dir: u32, t: u32) -> (Leg, u32) {
+    let eu = dir % 2 == 0
+    let at = cut_on(seed, ci, cj, eu)
+    let x = cut_on(seed, ci, cj, !eu)
+    let has = x != 0
+    let t0 = if plus(dir) {
+        if has && x < t { x } else { 0 }
+    } else if has && t < x {
+        x
+    } else {
+        65536
+    }
+    let f = game.world.frame_of(seed, ci, cj)
+    (
+        cut_from(seed, ci, cj, dir, t0),
+        span(game.world.frame_to(f, eu, at, t0), game.world.frame_to(f, eu, at, t)),
+    )
+}
+
+/// The leg along the main road (ki, kj, east) that runs dir, and the
+/// centimetres into it at `at` from the key crossing.
+@overflow(wrap)
+pub fn road_at(seed: u32, ki: u32, kj: u32, east: bool, at: u32, dir: u32) -> (Leg, u32) {
+    let up = plus(dir)
+    let si = if east && !up { ki + 1 } else { ki }
+    let sj = if !east && !up { kj + 1 } else { kj }
+    let l2 = leg_from(seed, si, sj, dir)
+    let len = leg_length(l2)
+    (l2, if up { at } else { len - std.num.min(at, len) })
+}
+
+/// The road the route takes at the end of a leg, for the turn the driver
+/// chose, and the centimetres into it where the car comes onto it.
+@overflow(wrap)
+pub fn leg_after(l: Leg, seed: u32, turn: u32) -> (Leg, u32) {
+    match l {
+        .Leg { i, j, dir, .. } => {
+            let ni = next_i(i, dir)
+            let nj = next_j(j, dir)
+            (leg_from(seed, ni, nj, exit_at(seed, ni, nj, dir, turn)), 0)
+        }
+        .Cut { ci, cj, dir, t0, .. } => {
+            let t1 = cut_end(seed, ci, cj, dir, t0)
+            // Where a collector leg ends. At the other collector every way is open; at the
+            // cell's side both ways along the main road are, and straight on only into a
+            // collector that lines up.
+            if t1 != 0 && t1 != 65536 {
+                let at = cut_on(seed, ci, cj, dir % 2 == 0)
+                let d2 = turn_to(dir, pick_exit(turn, true, true, true))
+                (cut_from(seed, ci, cj, d2, if d2 == dir { t1 } else { at }), 0)
+            } else {
+                let at2 = cut_on(seed, ci, cj, dir % 2 == 0)
+                let so = cut_on(seed, next_i(ci, dir), next_j(cj, dir), dir % 2 == 0) == at2
+                let e = pick_exit(turn, true, so, true)
+                // At the cell's side the collector meets a main road: the car turns onto it,
+                // or goes straight on into the next cell's collector where one lines up.
+                if e == 1 {
+                    (
+                        cut_from(
+                            seed,
+                            next_i(ci, dir),
+                            next_j(cj, dir),
+                            dir,
+                            if plus(dir) { 0 } else { 65536 },
+                        ),
+                        0,
+                    )
+                } else {
+                    let eu = dir % 2 == 0
+                    let ki = ci + base.bit(dir == 1)
+                    let kj = cj + base.bit(dir == 2)
+                    road_at(
+                        seed,
+                        ki,
+                        kj,
+                        eu,
+                        game.world.curve_to(game.world.curve_of(seed, ki, kj, eu), at2),
+                        turn_to(dir, e),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn walked(l: Leg, along: u32, seed: u32, turn: u32) -> (Leg, u32) {
+    // Walking the route: `along` is centimetres into the leg. A tick covers under a
+    // metre and a leg is hundreds, so one crossing is all a tick can pass.
+    if leg_length(l) <= along {
+        let pair = leg_after(l, seed, turn)
+        (pair.0, pair.1 + (along - leg_length(l)))
+    } else {
+        (l, along)
+    }
+}
+
+/// The laws walk every exit a crossing can offer, for every turn asked.
+pub fn bit(k: u32, b: u32) -> bool { base.div(k, b) % 2 == 1 }
+
+@overflow(wrap)
+pub fn exits_hold(count: u32) -> bool {
+    for k in 0..count {
+        let want = k / 8
+        let lo = bit(k, 1)
+        let so = bit(k, 2)
+        let ro = bit(k, 4)
+        let r = pick_exit(want, lo, so, ro)
+        let any_open = lo || so || ro
+        if !((exit_open(r, lo, so, ro) || !any_open)
+            && (!exit_open(want, lo, so, ro) || r == want)) { return false }
+    }
+    true
+}
+
+pub fn every_exit_holds() -> bool { exits_hold(32) }
+
+// ===========================================================================
+// Lanes and speed
+// ===========================================================================
+
+/// Metres from the centre line, in centimetres. The renderer puts the player's
+/// half of the road on the left, so it subtracts.
+pub fn lane_offset(l: Lane) -> u32 {
+    match l {
+        .Inner => 160
+        .Outer => 480
+    }
+}
+
+/// The lane centre on each class of road. A collector has one lane each way:
+/// the car keeps half the way to the kerb of its 4.5 m half. A lokal street
+/// is 4 m wide and shared: the car keeps a metre left of its middle.
+pub fn lane_offset_on(code: u32, l: Lane) -> u32 {
+    match code {
+        1 => lane_offset(l)
+        2 => 225
+        _ => 100
+    }
+}
+
+pub fn shift(l: Lane, d: Dir) -> Lane {
+    match l {
+        .Inner => match d {
+            .Left => .Outer
+            .Right => .Inner
+        }
+        .Outer => match d {
+            .Left => .Outer
+            .Right => .Inner
+        }
+    }
+}
+
+pub fn maybe_shift(lane: Lane, moved: bool, d: Dir) -> Lane {
+    if moved { shift(lane, d) } else { lane }
+}
+
+pub fn same_lane(a: Lane, b: Lane) -> bool { lane_offset(a) == lane_offset(b) }
+
+/// A zone's ceiling, in centimetres per second, from the statute's km/h table.
+@overflow(wrap)
+pub fn limit_of(z: law.model.Zone) -> u32 { law.model.speed_limit(z) * 100000 / 3600 }
+
+/// The fastest speed any Indonesian road allows, from the statute's own table.
+pub fn fastest() -> u32 { limit_of(.Motorway) }
+
+@overflow(wrap)
+pub fn kmh(speed: u32) -> u32 { (speed * 3600 + 50000) / 100000 }
+
+/// Centimetres covered in one 1/60 s tick.
+pub fn roll(speed: u32) -> u32 { speed / 60 }
+
+@overflow(wrap)
+pub fn speed_next(speed: u32, up: bool, down: bool) -> u32 {
+    let gain = base.bit(up) * 25
+    let loss = base.bit(down) * 60
+    // Throttle and ceiling first, brake last. The floor is a choice, not a
+    // subtraction: U32 wraps, so `sub` before `max` answers 120 km/h for a
+    // stopped car.
+    let capped = std.num.min(speed + gain, fastest())
+    if capped < loss { 0 } else { capped - loss }
+}
+
+// ===========================================================================
+// Controls and the player
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub enum Status {
+    Driving
+    Crashed
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub enum Signal {
+    Off
+    ToLeft
+    ToRight
+}
+
+@derive(Copy, Eq)
+pub struct Player { lane: Lane, speed: u32, signal: Signal, lamp: u32, moving: u32, target: Lane }
+
+@derive(Copy, Eq)
+pub struct Controls { left: bool, right: bool, up: bool, down: bool }
+
+/// A lane change is a manoeuvre, not a teleport: twenty-four ticks of moving
+/// across, with the indicator lit for every one of them. The lamp runs for
+/// forty-five, so it cannot go out before the car arrives.
+pub const LANE_CHANGE_TICKS: u32 = 24
+pub const LAMP_TICKS: u32 = 45
+
+pub fn signal_after(moved: bool, d: Dir, old: Signal) -> Signal {
+    if moved {
+        match d {
+            .Left => .ToLeft
+            .Right => .ToRight
+        }
+    } else {
+        old
+    }
+}
+
+pub fn still_on(empty: bool, s: Signal) -> Signal { if empty { .Off } else { s } }
+
+/// One tick of the manoeuvre: a car one tick from the end arrives, any other in
+/// motion keeps its old lane.
+pub fn pick_lane(moved: bool, wanted: Lane, target: Lane) -> Lane {
+    if moved { wanted } else { target }
+}
+
+@overflow(wrap)
+pub fn travel(moving: u32, lane: Lane, target: Lane) -> (u32, Lane) {
+    // One tick of the manoeuvre: a car one tick from the end arrives, any other in
+    // motion keeps its old lane, and the count runs down.
+    if moving == 1 { (0, target) } else { (moving - std.num.min(moving, 1), lane) }
+}
+
+pub fn after_travel(pair: (u32, Lane)) -> u32 { pair.0 }
+
+pub fn arriving(pair: (u32, Lane)) -> Lane { pair.1 }
+
+/// A press starts a change only when the car is not already in one, so a second
+/// tap cannot skip the manoeuvre the first one began.
+@overflow(wrap)
+pub fn player_next(p: Player, held: Controls, input: Controls, wide: bool) -> Player {
+    let idle = p.moving == 0 && wide
+    let leftward = input.left && !held.left && idle
+    let rightward = input.right && !held.right && !leftward && idle
+    let moved = leftward || rightward
+    let wanted = maybe_shift(maybe_shift(p.lane, leftward, .Left), rightward, .Right)
+    let target2 = pick_lane(moved, wanted, p.target)
+    let moving2 = if moved { LANE_CHANGE_TICKS } else { p.moving }
+    let speed2 = speed_next(p.speed, input.up, input.down)
+    let lamp2 = if moved { LAMP_TICKS } else if p.lamp == 0 { 0 } else { p.lamp - 1 }
+    let fresh = signal_after(leftward, .Left, signal_after(rightward, .Right, p.signal))
+    let signalled = still_on(lamp2 == 0, fresh)
+    // A one-lane road has no lane to change to: the car is in the kerb lane.
+    Player {
+        lane: if wide { arriving(travel(moving2, p.lane, target2)) } else { .Outer },
+        speed: speed2,
+        signal: signalled,
+        lamp: lamp2,
+        moving: if wide { after_travel(travel(moving2, p.lane, target2)) } else { 0 },
+        target: if wide { target2 } else { .Outer },
+    }
+}
+
+/// The player on a one-lane road: in the kerb lane, with no change under way.
+pub fn keep_lane(wide: bool, p: Player) -> Player {
+    if wide { p } else { Player { lane: .Outer, moving: 0, target: .Outer, ..p } }
+}
+
+pub fn cruising(speed: u32) -> Player {
+    Player { lane: .Inner, speed, signal: .Off, lamp: 0, moving: 0, target: .Inner }
+}
+
+// ===========================================================================
+// Traffic
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire, std.Variants)
+pub enum Body {
+    Sedan
+    Hatch
+    Taxi
+    Van
+    Bus
+    Truck
+    Bike
+}
+
+pub fn body_length(b: Body) -> u32 {
+    match b {
+        .Sedan => 430
+        .Hatch => 370
+        .Taxi => 430
+        .Van => 500
+        .Bus => 900
+        .Truck => 640
+        .Bike => 190
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Car { id: u32, lane: Lane, gap: u32, speed: u32, body: Body, colour: u32 }
+
+pub fn respawn_lane(id: u32, tick: u32) -> Lane {
+    match mix(id, tick) % 2 {
+        0 => .Inner
+        _ => .Outer
+    }
+}
+
+/// Traffic thickens as the shift goes on: the spread of a fresh car's gap
+/// shrinks from 50 m to 25 m over the first four minutes.
+@overflow(wrap)
+pub fn respawn_gap(id: u32, tick: u32) -> u32 {
+    7000 + base.rem(mix(id, tick) / 3, 5000 - std.num.min(tick / 6, 2500))
+}
+
+pub fn respawn_body(id: u32, tick: u32) -> Body {
+    match mix(id, tick) / 5 % 7 {
+        0 => .Sedan
+        1 => .Bike
+        2 => .Van
+        3 => .Bike
+        4 => .Taxi
+        5 => .Hatch
+        _ => .Truck
+    }
+}
+
+pub fn respawn_colour(id: u32, tick: u32) -> u32 { mix(id, tick) / 11 % 6 }
+
+@overflow(wrap)
+pub fn respawn_speed(id: u32, tick: u32) -> u32 { 550 + mix(id, tick) / 7 % 500 }
+
+/// The gap opens or closes by the difference between the two speeds, and floors
+/// at zero.
+@overflow(wrap)
+pub fn adjust(z: u32, gain: u32, loss: u32) -> u32 {
+    let grown = z + gain
+    if grown < loss { 0 } else { grown - loss }
+}
+
+/// A car that falls 3 m behind comes back ahead with a fresh lane, body and
+/// colour.
+pub fn place_car(
+    gone: bool,
+    gap: u32,
+    lane: Lane,
+    speed: u32,
+    body: Body,
+    colour: u32,
+    id: u32,
+    tick: u32,
+) -> Car {
+    if gone {
+        Car {
+            id,
+            lane: respawn_lane(id, tick),
+            gap: respawn_gap(id, tick),
+            speed: respawn_speed(id, tick),
+            body: respawn_body(id, tick),
+            colour: respawn_colour(id, tick),
+        }
+    } else {
+        Car { id, lane, gap, speed, body, colour }
+    }
+}
+
+/// Oncoming traffic closes at the sum of the two speeds.
+@overflow(wrap)
+pub fn advance_oncoming(c: Car, travel: u32, tick: u32) -> Car {
+    let closing = adjust(c.gap, 0, roll(c.speed) + travel)
+    place_car(closing < 300, closing, c.lane, c.speed, c.body, c.colour, c.id, tick)
+}
+
+pub fn drift(cars: [Car], travel: u32, tick: u32) -> Vec<Car> {
+    let out: Vec<Car> = []
+    for h in cars {
+        let closing = adjust(h.gap, roll(h.speed), travel)
+        out.push(place_car(closing < 300, closing, h.lane, h.speed, h.body, h.colour, h.id, tick))
+    }
+    out
+}
+
+pub fn drift_oncoming(cars: [Car], travel: u32, tick: u32) -> Vec<Car> {
+    let out: Vec<Car> = []
+    for h in cars {
+        out.push(advance_oncoming(h, travel, tick))
+    }
+    out
+}
+
+pub fn respawn_all(cars: [Car], tick: u32) -> Vec<Car> {
+    let out: Vec<Car> = []
+    for head in cars {
+        out.push(Car {
+            id: head.id,
+            lane: respawn_lane(head.id, tick),
+            gap: respawn_gap(head.id, tick),
+            speed: respawn_speed(head.id, tick),
+            body: respawn_body(head.id, tick),
+            colour: respawn_colour(head.id, tick),
+        })
+    }
+    out
+}
+
+/// On a one-lane road every car keeps to the kerb lane.
+pub fn keep_left(wide: bool, cars: [Car]) -> Vec<Car> {
+    let out: Vec<Car> = []
+    for head in cars {
+        out.push(Car { lane: if wide { head.lane } else { .Outer }, ..head })
+    }
+    out
+}
+
+/// Past a crossing the cars ahead are the new road's: each comes back ahead,
+/// at least seventy metres off, with a fresh lane, body and colour.
+pub fn refresh(fresh: bool, move cars: Vec<Car>, tick: u32) -> Vec<Car> {
+    if fresh { respawn_all(cars, tick) } else { cars }
+}
+
+/// A car is in the way when it shares the lane and its nose is inside the
+/// player's 4.2 m envelope plus half its own length.
+@overflow(wrap)
+pub fn car_blocks(c: Car, at: Lane) -> bool {
+    same_lane(c.lane, at) && c.gap < body_length(c.body) / 2 + 210
+}
+
+pub fn blocked(cars: [Car], at: Lane) -> bool {
+    for h in cars {
+        if car_blocks(h, at) { return true }
+    }
+    false
+}
+
+// ===========================================================================
+// Charging the driver
+// ===========================================================================
+
+pub fn spread(ids: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for h in ids {
+        out.push(h)
+    }
+    out
+}
+
+/// The lane the game draws is the lane the statute names: the kerb lane is the
+/// left lane, and the one beside the centre line is the right.
+pub fn lane_use(l: Lane) -> law.rules.Lane {
+    match l {
+        .Outer => .LaneLeft
+        .Inner => .LaneRight
+    }
+}
+
+/// A car in the other lane, close enough to be the traffic the player is moving
+/// past, and slower than the player. A car in the player's own lane, one further
+/// off, or one the player is closing on all leave the player faster.
+pub fn outruns(c: Car, at: Lane, pace: u32) -> bool {
+    same_lane(c.lane, at) || c.gap >= 4000 || c.speed < pace
+}
+
+pub fn outruns_all(at: Lane, speed: u32, cars: [Car]) -> bool {
+    for h in cars {
+        if !outruns(h, at, speed) { return false }
+    }
+    true
+}
+
+/// Pasal 108 ayat (4): the right lane is for a vehicle moving faster than the
+/// traffic beside it. With nothing beside it, nothing is slower.
+pub fn scenario_at(
+    p: Player,
+    cars: [Car],
+    zone: law.model.Zone,
+    hit: bool,
+    red: bool,
+) -> law.rules.Scenario {
+    let changing = !(p.signal is .Off) || p.moving != 0
+    // A scenario carries the signs in force at the moment; the game posts no
+    // sign duty, so it names the clean act apart from the lane facts.
+    law.rules.Scenario {
+        road: law.rules.Road {
+            zone,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: red,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: law.rules.clean_load(),
+        gear: law.rules.clean_gear(),
+        motion: law.rules.Motion {
+            speed: kmh(p.speed),
+            changing_lane: changing,
+            indicates_lane: changing,
+            ..law.rules.clean_move()
+        },
+        yield: law.rules.clean_yield(),
+        docs: law.rules.clean_docs(),
+        act: law.rules.act_in_lane(lane_use(p.lane), outruns_all(p.lane, p.speed, cars), hit),
+    }
+}
+
+pub fn scenario_among(
+    p: Player,
+    cars: [Car],
+    zone: law.model.Zone,
+    hit: bool,
+) -> law.rules.Scenario {
+    scenario_at(p, cars, zone, hit, false)
+}
+
+/// A moment with no traffic beside the player, for the laws that judge one car.
+pub fn scenario_for(p: Player) -> law.rules.Scenario { scenario_among(p, [], .Urban, false) }
+
+/// The same moment in a named zone, for the laws about the ceiling.
+pub fn scenario_in(p: Player, zone: law.model.Zone) -> law.rules.Scenario {
+    scenario_among(p, [], zone, false)
+}
+
+/// The same moment after a collision, for the laws about Pasal 310.
+pub fn scenario_crash(p: Player, hit: bool) -> law.rules.Scenario {
+    scenario_among(p, [], .Urban, hit)
+}
+
+/// A driver chooses the turn at a crossing by signalling in the last hundred
+/// metres before it, and the lamp stays lit until the crossing. A tap further
+/// back is a lane change and chooses nothing, so overtaking never turns the car
+/// off its road. With no turn chosen the car goes straight on.
+pub const APPROACH_CM: u32 = 10000
+
+@overflow(wrap)
+pub fn near_crossing(leg: Leg, along: u32) -> bool { leg_length(leg) <= along + APPROACH_CM }
+
+pub fn turn_by(near: bool, left: bool, right: bool, turn: u32) -> u32 {
+    if near {
+        if left { 0 } else if right { 2 } else { turn }
+    } else {
+        turn
+    }
+}
+
+pub fn turn_after(near: bool, held: Controls, input: Controls, turn: u32) -> u32 {
+    turn_by(near, input.left && !held.left, input.right && !held.right, turn)
+}
+
+// ===========================================================================
+// Lokal streets
+//
+// A tree block's streets are a network of ways (lokal.blood). On a main road
+// the doors are the mouths of the blocks either side of it: a tap of the
+// indicator up to sixty metres before a door, away from a crossing, turns the
+// car in there. On a lokal street a tap chooses the next junction's turn, by
+// the same rule as at a crossing; a dead end is a turning circle; at a mouth
+// onto a main road the car turns out, left unless it signalled right.
+// ===========================================================================
+
+/// A door the indicator has armed, and the network of the block behind it. A
+/// gate has no network.
+@derive(Eq)
+pub struct Armed { door: game.lokal.Door, net: Vec<game.lokal.Way> }
+
+/// Where the car is. On a main road: the leg's doors, made when a tap first
+/// needs them, and the door armed. On a lokal street: the way of the block's
+/// network it is on, which way it runs along it, and the way's length.
+@derive(Eq)
+pub enum Place {
+    Main { doors: Option<Vec<game.lokal.Door>>, armed: Option<Armed> }
+    Side { net: Vec<game.lokal.Way>, way: u32, fwd: bool, length: u32 }
+}
+
+pub fn Place.is_side(p: Place) -> bool { p is .Side { .. } }
+
+pub fn Place.on_way(move net: Vec<game.lokal.Way>, way: u32, fwd: bool) -> Place {
+    let length = game.lokal.length_at(net, way)
+    .Side { net, way, fwd, length }
+}
+
+/// Where a tick leaves the car, and whether it passed a crossing or came out
+/// onto a main road: either way the traffic is the new road's.
+@derive(Eq)
+pub struct Pos { leg: Leg, along: u32, turn: u32, place: Place, passed: bool }
+
+pub const NO_DOOR: u32 = 4294967295
+
+pub fn fresh_place() -> Place { .Main { doors: .None, armed: .None } }
+
+pub const DOOR_REACH_CM: u32 = 6000
+
+/// A lokal street is a residential road: 30 km/h.
+pub fn zone_at(side: bool, leg: Leg) -> law.model.Zone {
+    if side { .Residential } else { zone_on(leg) }
+}
+
+@overflow(wrap)
+pub fn gate_cm(k: game.world.Curve, t: u32, length: u32, fwd: bool) -> u32 {
+    let a = game.world.curve_to(k, t)
+    if fwd { a } else { length - std.num.min(a, length) }
+}
+
+/// The doors of a leg, made when a tap first needs them. The mouths of the
+/// collectors inside the cells either side of a main road are doors too: the
+/// collector of cell (ki, kj) starts on the road and runs away from it; the
+/// other cell's ends on it.
+@overflow(wrap)
+pub fn doors_on(seed: u32, l: Leg) -> Vec<game.lokal.Door> {
+    match l {
+        .Leg { i, j, dir, length } => {
+            let ki = key_i(i, dir)
+            let kj = key_j(j, dir)
+            let east = eastward(dir)
+            let fwd = plus(dir)
+            let own = if east { !fwd } else { fwd }
+            let oi = if east { ki } else { ki - 1 }
+            let oj = if east { kj - 1 } else { kj }
+            let k = game.world.curve_of(seed, ki, kj, east)
+            let doors = game.lokal.doors_of(seed, ki, kj, east, length, fwd)
+            let far = cut_on(seed, oi, oj, east)
+            if far != 0 {
+                let dir = if east { 0 } else { 3 }
+                doors.push(.Gate { at: gate_cm(k, far, length, fwd), left: !own, ci: oi, cj: oj, dir })
+            }
+            let near = cut_on(seed, ki, kj, east)
+            if near != 0 {
+                let dir = if east { 2 } else { 1 }
+                doors.push(.Gate { at: gate_cm(k, near, length, fwd), left: own, ci: ki, cj: kj, dir })
+            }
+            doors
+        }
+        .Cut { ci, cj, dir, t0, .. } => {
+            let eu = dir % 2 == 0
+            game.lokal.cut_doors(
+                seed,
+                ci,
+                cj,
+                eu,
+                cut_on(seed, ci, cj, eu),
+                t0,
+                cut_end(seed, ci, cj, dir, t0),
+                dir == 0 || dir == 1,
+            )
+        }
+    }
+}
+
+/// The nearest door on the chosen side, ahead and within reach.
+@overflow(wrap)
+pub fn door_ahead(ds: [game.lokal.Door], left: bool, along: u32) -> Option<game.lokal.Door> {
+    let best: Option<game.lokal.Door> = .None
+    let nearest = NO_DOOR
+    for d in ds {
+        let at = game.lokal.door_cm(d)
+        let ok = game.lokal.door_left(d) == left && along < at && at - along <= DOOR_REACH_CM
+        if ok && at < nearest {
+            best = .Some(d)
+            nearest = at
+        }
+    }
+    best
+}
+
+/// A door's block, as one number for the plan's key; a gate has none.
+pub fn door_key(d: game.lokal.Door) -> u32 {
+    match d {
+        .Door { ci, cj, blk, .. } => game.world.hash4(3, ci, cj, blk, 13)
+        .Gate { .. } => NO_DOOR
+    }
+}
+
+/// The network behind a door is made when the door is armed, so the page can
+/// draw the street before the car turns in.
+pub fn arm(seed: u32, door: game.lokal.Door) -> Armed {
+    let net: Vec<game.lokal.Way> = match door {
+        .Door { ci, cj, blk, .. } => game.lokal.net_at(seed, ci, cj, blk)
+        .Gate { .. } => []
+    }
+    Armed { door, net }
+}
+
+/// Turning in at a door: the car starts on the way in from the mouth's kerb. At
+/// a gate it starts on the collector, at its mouth.
+pub fn enter(move a: Armed, seed: u32, over: u32, leg: Leg) -> Pos {
+    match a.door {
+        .Door { p, .. } => {
+            let way = game.lokal.way_from(a.net, p)
+            Pos { leg, along: over, turn: 1, place: Place.on_way(a.net, way, true), passed: false }
+        }
+        .Gate { ci, cj, dir, .. } => Pos {
+            leg: cut_from(seed, ci, cj, dir, if plus(dir) { 0 } else { 65536 }),
+            along: over,
+            turn: 1,
+            place: fresh_place(),
+            passed: true,
+        }
+    }
+}
+
+/// Coming out of a mouth onto a main road. The road's own direction at the
+/// kerb is a right turn when it turns clockwise from the heading out of the
+/// block. No signal turns left, the turn across no traffic.
+@overflow(wrap)
+pub fn came_out(pair: (Leg, u32), over: u32) -> Pos {
+    Pos { leg: pair.0, along: pair.1 + over, turn: 1, place: fresh_place(), passed: true }
+}
+
+/// Whether the car runs the road the way its parameter grows: when it turns
+/// right exactly when that way is a right turn from the heading out.
+pub fn key_way(h0: game.world.Pt, h1: game.world.Pt, arr: u32, turn: u32) -> bool {
+    let right_key = game.world.slt(0, game.world.turn_from(game.lokal.heading(h0, h1), arr))
+    (pick_exit(turn, true, false, true) == 2) == right_key
+}
+
+/// At a junction: the turn chosen if its way is there, else straight on, left,
+/// right, and back round the turning circle only at a dead end.
+pub fn onto(
+    c: game.lokal.Choice,
+    net: [game.lokal.Way],
+    way: u32,
+    fwd: bool,
+    over: u32,
+    turn: u32,
+    leg: Leg,
+) -> Pos {
+    let e = pick_exit(turn, c.lo, c.so, c.ro)
+    let k = match e {
+        0 => c.li
+        1 => c.si
+        2 => c.ri
+        _ => way
+    }
+    let f = match e {
+        0 => c.lf
+        1 => c.sf
+        2 => c.rf
+        _ => !fwd
+    }
+    Pos {
+        leg,
+        along: over,
+        turn: 1,
+        place: Place.on_way(net.to_vec(), k, f),
+        passed: false,
+    }
+}
+
+@overflow(wrap)
+pub fn from_arrival(
+    x: game.lokal.Arrival,
+    net: [game.lokal.Way],
+    way: u32,
+    fwd: bool,
+    over: u32,
+    seed: u32,
+    turn: u32,
+    leg: Leg,
+) -> Pos {
+    match x.out {
+        .Inside => onto(x.c, net, way, fwd, over, turn, leg)
+        .Kerb { i: ki, j: kj, east, t: t3, at } => {
+            let c2 = game.world.curve_of(seed, ki, kj, east)
+            let key = key_way(
+                game.world.curve_at(c2, t3 - std.num.min(t3, 512)),
+                game.world.curve_at(c2, std.num.min(t3 + 512, 65536)),
+                x.arr,
+                turn,
+            )
+            came_out(
+                road_at(
+                    seed,
+                    ki,
+                    kj,
+                    east,
+                    at,
+                    if east {
+                        if key { 1 } else { 3 }
+                    } else if key {
+                        2
+                    } else {
+                        0
+                    },
+                ),
+                over,
+            )
+        }
+        .OnCut { i: ci, j: cj, u, t: t3 } => {
+            let f = game.world.frame_of(seed, ci, cj)
+            let x2 = cut_on(seed, ci, cj, u)
+            let ta = t3 - std.num.min(t3, 512)
+            let tb = std.num.min(t3 + 512, 65536)
+            let key2 = key_way(
+                game.world.frame_at(f, if u { x2 } else { ta }, if u { ta } else { x2 }),
+                game.world.frame_at(f, if u { x2 } else { tb }, if u { tb } else { x2 }),
+                x.arr,
+                turn,
+            )
+            came_out(
+                cut_through(
+                    seed,
+                    ci,
+                    cj,
+                    if u {
+                        if key2 { 2 } else { 0 }
+                    } else if key2 {
+                        1
+                    } else {
+                        3
+                    },
+                    t3,
+                ),
+                over,
+            )
+        }
+    }
+}
+
+/// One tick's move. On the main road a tap near a crossing chooses the turn
+/// there and one away from it arms the nearest door on its side, if any; on a
+/// lokal street a tap chooses the next junction's turn.
+@overflow(wrap)
+pub fn move_on(
+    move place: Place,
+    leg: Leg,
+    along: u32,
+    dist: u32,
+    seed: u32,
+    turn: u32,
+    tl: bool,
+    tr: bool,
+) -> Pos {
+    let to = along + dist
+    match move place {
+        .Main { doors, armed } => {
+            let near = near_crossing(leg, along)
+            let turn = turn_by(near, tl, tr, turn)
+            if (tl || tr) && !near {
+                let ds = if move doors is .Some(made) { made } else { doors_on(seed, leg) }
+                if door_ahead(ds, tl, along) is .Some(d) {
+                    let same = if armed is .Some(a) { a.door == d } else { false }
+                    if !same { armed = .Some(arm(seed, d)) }
+                }
+                doors = .Some(ds)
+            }
+            let here = if armed is .Some(a) { game.lokal.door_cm(a.door) } else { NO_DOOR }
+            if along < here && here <= to {
+                if armed.take() is .Some(a) { return enter(a, seed, to - here, leg) }
+            }
+            let next = walked(leg, to, seed, turn)
+            if next.1 < along {
+                Pos { leg: next.0, along: next.1, turn: 1, place: fresh_place(), passed: true }
+            } else {
+                Pos { leg: next.0, along: next.1, turn, place: .Main { doors, armed }, passed: false }
+            }
+        }
+        .Side { net, way, fwd, length } => {
+            let turn = if tl { 0 } else if tr { 2 } else { turn }
+            if length <= to {
+                let x = game.lokal.arrive(net, way, fwd)
+                from_arrival(x, net, way, fwd, to - length, seed, turn, leg)
+            } else {
+                Pos { leg, along: to, turn, place: .Side { net, way, fwd, length }, passed: false }
+            }
+        }
+    }
+}
+
+// ===========================================================================
+// Lights
+//
+// A crossing where an arterial runs has lights. Each approach shows green,
+// then amber, then red, in a 24 s cycle; the two axes take turns, with a
+// second of red both ways between them, and each crossing starts its cycle
+// at its own offset. A car that passes the crossing while its approach shows
+// red runs the light: Pasal 106 ayat (4) huruf c.
+// ===========================================================================
+
+pub const CYCLE_TICKS: u32 = 1440
+pub const GREEN_TICKS: u32 = 480
+pub const AMBER_TICKS: u32 = 180
+
+/// Where the approach is in its cycle: 0 green, 1 amber, 2 red.
+@overflow(wrap)
+pub fn light_of(mine: u32) -> u32 {
+    if mine < GREEN_TICKS { 0 } else if mine < GREEN_TICKS + AMBER_TICKS { 1 } else { 2 }
+}
+
+/// The light for a car heading dir into crossing (i, j) at a tick: 0 green,
+/// 1 amber, 2 red, 3 no lights.
+@overflow(wrap)
+pub fn light_at(seed: u32, i: u32, j: u32, dir: u32, tick: u32) -> u32 {
+    let t = (tick + game.world.hash3(seed, 79, i, j) % CYCLE_TICKS) % CYCLE_TICKS
+    let mine = if eastward(dir) { t } else { (t + CYCLE_TICKS / 2) % CYCLE_TICKS }
+    if game.world.smod3(i) == 0 || game.world.smod3(j) == 0 { light_of(mine) } else { 3 }
+}
+
+/// The light ahead of a car on a main road; a collector meets no lights.
+pub fn light_ahead(l: Leg, side: bool, seed: u32, tick: u32) -> u32 {
+    match l {
+        .Leg { i, j, dir, .. } => if side {
+            3
+        } else {
+            light_at(seed, next_i(i, dir), next_j(j, dir), dir, tick)
+        }
+        .Cut { .. } => 3
+    }
+}
+
+// ===========================================================================
+// The world
+// ===========================================================================
+
+@derive(Eq)
+pub struct World {
+    tick: u32,
+    player: Player,
+    traffic: Vec<Car>,
+    oncoming: Vec<Car>,
+    distance: u32,
+    zone: law.model.Zone,
+    charges: Vec<u32>,
+    status: Status,
+    held: Controls,
+    residual: u32,
+    leg: Leg,
+    along: u32,
+    turn: u32,
+    place: Place,
+    seed: u32,
+}
+
+pub const START_SEED: u32 = 20261024
+
+/// The arterial east from crossing (1, 0), the first road of every drive.
+pub fn start_leg() -> Leg { leg_from(START_SEED, 1, 0, 1) }
+
+pub fn start() -> World {
+    World {
+        tick: 0,
+        player: cruising(1000),
+        traffic: [
+            Car { id: 1, lane: .Outer, gap: 3000, speed: 700, body: .Bike, colour: 0 },
+            Car { id: 2, lane: .Inner, gap: 6200, speed: 850, body: .Van, colour: 3 },
+            Car { id: 3, lane: .Outer, gap: 9000, speed: 800, body: .Taxi, colour: 2 },
+            Car { id: 4, lane: .Inner, gap: 12500, speed: 950, body: .Hatch, colour: 1 },
+            Car { id: 5, lane: .Outer, gap: 15500, speed: 750, body: .Bike, colour: 4 },
+        ],
+        oncoming: [
+            Car { id: 11, lane: .Inner, gap: 4000, speed: 1100, body: .Bus, colour: 5 },
+            Car { id: 12, lane: .Outer, gap: 8000, speed: 1200, body: .Sedan, colour: 4 },
+            Car { id: 13, lane: .Inner, gap: 13000, speed: 1000, body: .Truck, colour: 2 },
+        ],
+        distance: 0,
+        zone: zone_on(start_leg()),
+        charges: [],
+        status: .Driving,
+        held: Controls { left: false, right: false, up: false, down: false },
+        residual: 0,
+        leg: start_leg(),
+        along: 20000,
+        turn: 1,
+        place: fresh_place(),
+        seed: START_SEED,
+    }
+}
+
+/// The car has moved to `pos`. The zone is the class of the road it is on, so
+/// the ceiling changes where the road does. Past a crossing, or out of a lokal
+/// street, the traffic is the new road's. On a one-lane road every car keeps to
+/// the kerb lane; on a lokal street the main road's traffic waits, unseen.
+@overflow(wrap)
+pub fn settle(
+    move pos: Pos,
+    tick: u32,
+    player: Player,
+    move traffic: Vec<Car>,
+    move oncoming: Vec<Car>,
+    dist: u32,
+    distance: u32,
+    input: Controls,
+    residual: u32,
+    seed: u32,
+    red: bool,
+) -> World {
+    let side = pos.place.is_side()
+    let wide = wide_on(pos.leg) && !side
+    let zone = zone_at(side, pos.leg)
+    let kept = keep_lane(wide, player)
+    let traffic2 = keep_left(
+        wide,
+        refresh(pos.passed, if side { traffic } else { drift(traffic, dist, tick) }, tick),
+    )
+    let oncoming2 = keep_left(
+        wide,
+        refresh(
+            pos.passed,
+            if side { oncoming } else { drift_oncoming(oncoming, dist, tick) },
+            tick,
+        ),
+    )
+    let met: Vec<Car> = if side { [] } else { traffic2.clone() }
+    let hit = blocked(met, kept.lane)
+    World {
+        tick,
+        player: kept,
+        traffic: traffic2,
+        oncoming: oncoming2,
+        distance: distance + dist,
+        zone,
+        charges: spread(law.rules.charges(scenario_at(kept, met, zone, hit, pos.passed && red))),
+        status: if hit { .Crashed } else { .Driving },
+        held: input,
+        residual,
+        leg: pos.leg,
+        along: pos.along,
+        turn: pos.turn,
+        place: pos.place,
+        seed,
+    }
+}
+
+/// Drive on by whole ticks. A wreck stays where it is.
+@overflow(wrap)
+pub fn run(ticks: u32, move w: World, input: Controls) -> World {
+    for _ in 0..ticks {
+        if w.status is .Crashed { return w }
+        let side = w.place.is_side()
+        let player = player_next(w.player, w.held, input, wide_on(w.leg) && !side)
+        let dist = roll(player.speed)
+        let red = light_ahead(w.leg, side, w.seed, w.tick) == 2
+        let left = input.left && !w.held.left
+        let right = input.right && !w.held.right
+        w = settle(
+            move_on(move w.place, w.leg, w.along, dist, w.seed, w.turn, left, right),
+            w.tick + 1,
+            player,
+            move w.traffic,
+            move w.oncoming,
+            dist,
+            w.distance,
+            input,
+            w.residual,
+            w.seed,
+            red,
+        )
+    }
+    w
+}
+
+/// The frame's milliseconds become whole 1/60 s ticks; the remainder stays in the
+/// world, so a 144 Hz monitor and a 60 Hz one cover the same ground.
+@overflow(wrap)
+pub fn advance(move w: World, ms: u32, input: Controls) -> World {
+    let total = w.residual + std.num.min(ms, 250)
+    let count = std.num.min(total * 60 / 1000, 5)
+    let left = total - count * 1000 / 60
+    run(count, World { residual: left, ..w }, input)
+}
+
+// ===========================================================================
+// What the screen reads
+// ===========================================================================
+
+/// The class of road the car is on: 1 arterial, 2 collector, 3 lokal street.
+pub fn road_code_of(w: World) -> u32 {
+    if w.place.is_side() { 3 } else { game.world.class_code(class_on(w.leg)) }
+}
+
+pub fn speed_kmh(w: World) -> u32 { kmh(w.player.speed) }
+
+pub fn limit_kmh(w: World) -> u32 { kmh(limit_of(w.zone)) }
+
+pub fn metres(w: World) -> u32 { w.distance / 100 }
+
+pub fn crashed(w: World) -> bool { w.status is .Crashed }
+
+/// The lamp shows the turn chosen at the crossing ahead, or else the lane change.
+pub fn turn_signal(turn: u32, s: Signal) -> Signal {
+    match turn {
+        0 => .ToLeft
+        2 => .ToRight
+        _ => s
+    }
+}
+
+/// An armed door lights the lamp on its side until the car turns in.
+pub fn door_signal(p: Place, s: Signal) -> Signal {
+    let .Main { armed: .Some(a), .. } = p else { return s }
+    if game.lokal.door_left(a.door) { .ToLeft } else { .ToRight }
+}
+
+pub fn signal_state(w: World) -> Signal {
+    turn_signal(w.turn, door_signal(w.place, w.player.signal))
+}
+
+// ===========================================================================
+// Citations
+// ===========================================================================
+
+pub fn rule_name(id: u32) -> str {
+    match id {
+        1 => "Left side of the road"
+        7 => "Red light"
+        9 => "Road marking"
+        11 => "Signal before a lane change"
+        21 => "Speed limit"
+        52 => "Right lane"
+        59 => "Negligent collision"
+        _ => "Road rule"
+    }
+}
+
+pub fn find_article(rs: [law.rules.Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        let found = h.id == id
+        acc = if found { h.art } else { acc }
+    }
+    acc
+}
+
+pub fn find_ayat(rs: [law.rules.Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        let found = h.id == id
+        acc = if found { h.ay } else { acc }
+    }
+    acc
+}
+
+pub fn article_of(id: u32) -> u32 { find_article(law.rules.catalogue(), id, 0) }
+
+pub fn fine_of(id: u32) -> u32 { law.rules.fine_of(id) }
+
+pub fn header_of(id: u32) -> str {
+    "Pasal ${article_of(id)} ayat (${find_ayat(law.rules.catalogue(), id, 0)})"
+}
+
+// ===========================================================================
+// The road ahead, for the renderer
+//
+// The stretch the car is on and the one it takes next, each as points on the
+// ground in driving order, its length, and the part of it driven: from `from`
+// to `to` centimetres. A main road joined from a lokal street is driven from
+// the mouth on; a leg with a door armed, up to the door.
+// ===========================================================================
+
+@derive(Eq, wire.Wire)
+pub struct Piece { id: u32, length: u32, from: u32, to: u32, pts: Vec<game.world.Pt> }
+
+pub fn leg_id(l: Leg) -> u32 {
+    match l {
+        .Leg { i, j, dir, .. } => game.world.hash4(1, i, j, dir, 7)
+        .Cut { ci, cj, dir, t0, .. } => game.world.hash5(5, ci, cj, dir, t0, 11)
+    }
+}
+
+pub fn leg_piece(seed: u32, l: Leg, from: u32, to: u32) -> Piece {
+    let pts: Vec<game.world.Pt> = []
+    match l {
+        .Leg { i, j, dir, .. } => {
+            pts = game.world.road_pts(seed, key_i(i, dir), key_j(j, dir), eastward(dir))
+            if dir == 0 || dir == 3 { pts.reverse() }
+        }
+        .Cut { ci, cj, dir, t0, .. } => {
+            let f = game.world.frame_of(seed, ci, cj)
+            let eu = dir % 2 == 0
+            let at = cut_on(seed, ci, cj, eu)
+            let end = cut_end(seed, ci, cj, dir, t0)
+            for k: u32 in 0..=32 {
+                pts.push(game.world.frame_on(f, eu, at, game.world.lerp(t0, end, k * 2048)))
+            }
+        }
+    }
+    Piece { id: leg_id(l), length: leg_length(l), from, to, pts }
+}
+
+pub fn way_piece(w: game.lokal.Way, fwd: bool) -> Piece {
+    let pts = w.pts.clone()
+    if !fwd { pts.reverse() }
+    let id = game.world.hash6(2, w.a.x, w.a.z, w.b.x, w.b.z, base.bit(fwd), 0)
+    Piece { id, length: w.length, from: 0, to: w.length, pts }
+}
+
+pub fn pos_piece(x: Pos, seed: u32) -> Piece {
+    match x.place {
+        .Main { .. } => leg_piece(seed, x.leg, x.along, leg_length(x.leg))
+        .Side { net, way, fwd, .. } => way_piece(game.lokal.nth_way(net, way), fwd)
+    }
+}
+
+pub fn plan(w: World) -> Vec<Piece> {
+    match w.place {
+        .Main { armed: .Some(a), .. } => [
+            leg_piece(w.seed, w.leg, 0, game.lokal.door_cm(a.door)),
+            pos_piece(enter(a.clone(), w.seed, 0, w.leg), w.seed),
+        ]
+        .Main { .. } => {
+            let next = leg_after(w.leg, w.seed, w.turn)
+            [
+                leg_piece(w.seed, w.leg, 0, leg_length(w.leg)),
+                leg_piece(w.seed, next.0, next.1, leg_length(next.0)),
+            ]
+        }
+        .Side { net, way, fwd, .. } => {
+            let x = game.lokal.arrive(net, way, fwd)
+            [
+                way_piece(game.lokal.nth_way(net, way), fwd),
+                pos_piece(from_arrival(x, net, way, fwd, 0, w.seed, w.turn, w.leg), w.seed),
+            ]
+        }
+    }
+}
+
+/// Changes whenever the plan does, so the renderer asks for it only then.
+@overflow(wrap)
+pub fn plan_key(w: World) -> u32 {
+    let door = NO_DOOR
+    let left = false
+    let place = NO_DOOR
+    match w.place {
+        .Main { armed: .Some(a), .. } => {
+            door = game.lokal.door_cm(a.door)
+            left = game.lokal.door_left(a.door)
+            place = door_key(a.door)
+        }
+        .Main { .. } => {}
+        .Side { way, fwd, .. } => place = game.world.hash2(way + 1, base.bit(fwd), 3)
+    }
+    game.world.hash5(leg_id(w.leg), w.turn, door, base.bit(left), place, 9)
+}
+
+// ===========================================================================
+// The shift
+//
+// A drive is a shift: three minutes of fares. An order is a passenger waiting
+// halfway along a road; the car stops there to take them aboard, then carries
+// them to another road before the time the order gives. A charge is a ticket
+// when it starts and again every five seconds while it lasts, each with the
+// points Perpol 5/2021 Pasal 35 and 36 put on the licence. The shift ends when
+// the clock runs out, the car crashes or the points reach the 12 at which
+// Pasal 38 holds the licence.
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire)
+pub enum Phase {
+    Running
+    Over
+    Held
+    Wrecked
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Ticket { id: u32, tick: u32, points: u32 }
+
+/// Where the passenger waits (`aboard` False) or goes (True): a stop on the
+/// road named by its west or north crossing (ki, kj) and its axis. `fare` and
+/// `due` are set when the passenger boards.
+@derive(Copy, Eq)
+pub struct Order {
+    aboard: bool,
+    ki: u32,
+    kj: u32,
+    east: bool,
+    t: u32,
+    cm: u32,
+    fare: u32,
+    due: u32,
+}
+
+@derive(Eq)
+pub struct Shift {
+    drive: World,
+    points: u32,
+    tickets: Vec<Ticket>,
+    live: Vec<Ticket>,
+    phase: Phase,
+    order: Order,
+    earned: u32,
+    served: u32,
+    stars: u32,
+}
+
+/// A charge that lasts is ticketed again after this many ticks.
+pub const AGAIN_TICKS: u32 = 300
+
+/// Four minutes.
+pub const SHIFT_TICKS: u32 = 14400
+
+// ---- Orders ---------------------------------------------------------------
+
+/// Where a stop is on a road: its parameter along the road's curve and the
+/// centimetres from the road's west or north crossing to it.
+pub fn stop_on(seed: u32, aboard: bool, ki: u32, kj: u32, east: bool, t: u32) -> Order {
+    Order {
+        aboard,
+        ki,
+        kj,
+        east,
+        t,
+        cm: game.world.curve_to(game.world.curve_of(seed, ki, kj, east), t),
+        fare: 0,
+        due: 0,
+    }
+}
+
+/// A stop on a road off the crossing (i, j) the car drives toward heading
+/// `dir`: the road a turn there takes, or half the time the road one more
+/// turn on, somewhere in its middle three fifths. `exit_at` takes only roads
+/// that are there, so every stop is on a road the car can reach.
+@overflow(wrap)
+pub fn stop_past(seed: u32, i: u32, j: u32, dir: u32, n: u32, aboard: bool) -> Order {
+    let h = game.world.hash4(seed, 71, i, j, n)
+    let d1 = exit_at(seed, i, j, dir, h % 3)
+    let i2 = next_i(i, d1)
+    let j2 = next_j(j, d1)
+    let d2 = exit_at(seed, i2, j2, d1, (h >> 4) % 3)
+    let far = h >> 8 & 1 == 1
+    let ii = if far { i2 } else { i }
+    let jj = if far { j2 } else { j }
+    let dd = if far { d2 } else { d1 }
+    stop_on(seed, aboard, key_i(ii, dd), key_j(jj, dd), eastward(dd), 13000 + (h >> 12) % 26000)
+}
+
+/// The crossing the car drives toward, or the corner of the cell it is in.
+pub fn toward_i(l: Leg) -> u32 {
+    match l {
+        .Leg { i, dir, .. } => next_i(i, dir)
+        .Cut { ci, .. } => ci
+    }
+}
+
+pub fn toward_j(l: Leg) -> u32 {
+    match l {
+        .Leg { j, dir, .. } => next_j(j, dir)
+        .Cut { cj, .. } => cj
+    }
+}
+
+/// Centimetres from the road's west or north crossing to the car.
+@overflow(wrap)
+pub fn from_key(dir: u32, along: u32, length: u32) -> u32 {
+    if dir == 1 || dir == 2 { along } else { length - along }
+}
+
+/// A parameter on the road the car is on, some way ahead of it, as a fraction
+/// of the road in 65536ths; or 0 when too little of the road is left.
+@overflow(wrap)
+pub fn ahead_t(dir: u32, along: u32, length: u32, h: u32) -> u32 {
+    let left = length - along
+    let room = 32000 < left
+    let gap = 15000 + base.rem(h, (if room { left } else { 32000 }) - 30000)
+    let at = if dir == 1 || dir == 2 { along + gap } else { length - along - gap }
+    if room { base.div((at >> 4) * 65536, length >> 4) } else { 0 }
+}
+
+/// A stop past the crossing the car drives toward.
+pub fn stop_beyond(seed: u32, l: Leg, n: u32, aboard: bool) -> Order {
+    stop_past(
+        seed,
+        toward_i(l),
+        toward_j(l),
+        match l {
+            .Leg { dir: dir2, .. } => dir2
+            .Cut { dir: dir2, .. } => dir2
+        },
+        n,
+        aboard,
+    )
+}
+
+pub fn pickup_on(t: u32, seed: u32, l: Leg, n: u32) -> Order {
+    match l {
+        .Leg { i, j, dir, .. } => if t == 0 {
+            stop_beyond(seed, l, n, false)
+        } else {
+            stop_on(seed, false, key_i(i, dir), key_j(j, dir), eastward(dir), t)
+        }
+        .Cut { .. } => stop_beyond(seed, l, n, false)
+    }
+}
+
+/// The next passenger waits further along the road the car is on when enough
+/// of it is left, else on a road by the crossing ahead.
+pub fn pickup_near(seed: u32, l: Leg, along: u32, n: u32) -> Order {
+    match l {
+        .Leg { dir, length, .. } => pickup_on(
+            ahead_t(dir, along, length, game.world.hash3(seed, 73, n, along)),
+            seed,
+            l,
+            n,
+        )
+        .Cut { .. } => pickup_on(0, seed, l, n)
+    }
+}
+
+/// A fare: a flag fall of Rp5.000 and Rp5 a metre as the crow flies, rounded
+/// down to Rp500.
+@overflow(wrap)
+pub fn fare_for(cm: u32) -> u32 {
+    let rp = 5000 + cm / 100 * 5
+    rp - rp % 500
+}
+
+/// The time an order allows: a second for every six metres as the crow flies,
+/// and fifteen seconds to stop and set down. Each passenger served, up to
+/// five, asks for 0.6 m a second more: 9 m a second by the sixth order.
+@overflow(wrap)
+pub fn allow_for(cm: u32, served: u32) -> u32 {
+    900 + base.div(cm * 60, 600 + 60 * std.num.min(served, 5))
+}
+
+pub fn stop_point(seed: u32, o: Order) -> game.world.Pt {
+    game.world.curve_point(seed, o.ki, o.kj, o.east, o.t)
+}
+
+/// The passenger boards: the drop-off is past the crossing ahead.
+@overflow(wrap)
+pub fn boarded(seed: u32, o: Order, leg: Leg, n: u32, now: u32) -> Order {
+    let o2 = stop_beyond(seed, leg, n, true)
+    let d = game.world.dist(
+        stop_point(seed, o),
+        game.world.curve_point(seed, o2.ki, o2.kj, o2.east, o2.t),
+    )
+    Order { aboard: true, fare: fare_for(d), due: now + allow_for(d, n), ..o2 }
+}
+
+/// The car is at the stop when it stands still on that road, either way,
+/// within 25 metres of it, out of any lokal street.
+@overflow(wrap)
+pub fn at_order(o: Order, l: Leg, along: u32, speed: u32, side: bool) -> bool {
+    match l {
+        .Leg { i, j, dir, length } => {
+            let pos = from_key(dir, along, length)
+            speed == 0
+                && !side
+                && key_i(i, dir) == o.ki
+                && key_j(j, dir) == o.kj
+                && eastward(dir) == o.east
+                && std.num.max(pos, o.cm) - std.num.min(pos, o.cm) < 2500
+        }
+        .Cut { .. } => false
+    }
+}
+
+/// Set down on time, the fare is paid in full; late, half of it.
+pub fn paid(fare: u32, due: u32, now: u32) -> u32 { if due < now { fare / 2 } else { fare } }
+
+// ---- The shift -------------------------------------------------------------
+
+/// A shift starts in the kerb lane, the lane Pasal 108 ayat (1) gives a driver.
+pub fn kerb_side(p: Player) -> Player { Player { lane: .Outer, target: .Outer, ..p } }
+
+/// The car that starts every shift, on an arterial no seed can drop: crossing
+/// (1, 3) is odd in i, and only a crossing even in both drops a road. The
+/// traffic ahead starts at least seventy metres off, as past a crossing.
+pub fn reseed(move w: World, seed: u32) -> World {
+    let first = leg_from(seed, 1, 3, 1)
+    World {
+        player: kerb_side(w.player),
+        traffic: refresh(true, move w.traffic, 0),
+        zone: zone_on(first),
+        leg: first,
+        seed,
+        ..w
+    }
+}
+
+pub fn shift_start(seed: u32) -> Shift {
+    Shift {
+        drive: reseed(start(), seed),
+        points: 0,
+        tickets: [],
+        live: [],
+        phase: .Running,
+        order: pickup_near(seed, leg_from(seed, 1, 3, 1), 20000, 0),
+        earned: 0,
+        served: 0,
+        stars: 50,
+    }
+}
+
+/// The tick a charge was last ticketed, or none when it was not live.
+pub fn last_ticket(live: [Ticket], id: u32, none: u32) -> u32 {
+    for h in live {
+        if h.id == id { return h.tick }
+    }
+    none
+}
+
+/// The tick of a charge that was not live.
+@overflow(wrap)
+pub fn not_live() -> u32 { 0 - 1 }
+
+/// A charge is ticketed now unless it was live and ticketed less than
+/// `again_ticks` ago. A charge that puts no points on the licence is a warning,
+/// given once while it lasts.
+@overflow(wrap)
+pub fn ticket_tick(last: u32, now: u32, points: u32) -> u32 {
+    let fresh = last == not_live()
+    let again = points != 0 && now - last >= AGAIN_TICKS
+    if fresh || again { now } else { last }
+}
+
+/// The charges live now, each with the tick it was last ticketed.
+pub fn judge(ids: [u32], live: [Ticket], now: u32) -> Vec<Ticket> {
+    let out: Vec<Ticket> = []
+    for id in ids {
+        out.push(Ticket {
+            id,
+            tick: ticket_tick(last_ticket(live, id, not_live()), now, law.rules.points_of(id)),
+            points: law.rules.points_of(id),
+        })
+    }
+    out
+}
+
+/// The tickets written now: the live charges ticketed this tick.
+pub fn written(live: [Ticket], now: u32) -> Vec<Ticket> {
+    let out: Vec<Ticket> = []
+    for h in live {
+        if h.tick == now { out.push(h) }
+    }
+    out
+}
+
+@overflow(wrap)
+pub fn points_in(ts: [Ticket]) -> u32 {
+    let total: u32 = 0
+    for h in ts {
+        total += h.points
+    }
+    total
+}
+
+pub fn append(a: [Ticket], move b: Vec<Ticket>) -> Vec<Ticket> {
+    let out: Vec<Ticket> = []
+    for h in a {
+        out.push(h)
+    }
+    out.append_move(move b)
+    out
+}
+
+/// A crash ends the shift first, then a held licence, then the clock.
+pub fn phase_after(crash: bool, points: u32, now: u32) -> Phase {
+    if crash {
+        .Wrecked
+    } else if points >= law.licence.HELD_AT_POINTS {
+        .Held
+    } else if now < SHIFT_TICKS {
+        .Running
+    } else {
+        .Over
+    }
+}
+
+/// At the order's road: a waiting passenger boards and the next order is the
+/// drop-off; a passenger aboard is set down, paid, and the next order is a
+/// pickup from there.
+@overflow(wrap)
+pub fn served_on(
+    arrived: bool,
+    seed: u32,
+    o: Order,
+    leg: Leg,
+    along: u32,
+    now: u32,
+    served: u32,
+) -> (Order, u32) {
+    if arrived {
+        if o.aboard {
+            (pickup_near(seed, leg, along, served + 1), paid(o.fare, o.due, now))
+        } else {
+            (boarded(seed, o, leg, served, now), 0)
+        }
+    } else {
+        (o, 0)
+    }
+}
+
+// ---- The rating -------------------------------------------------------------
+//
+// The passengers rate the driver in tenths of a star, from 1.0 to 5.0, and a
+// fare is paid in proportion: Rp10.000 at five stars is Rp8.000 at four. A
+// shift starts at five. Every point a ticket puts on the licence costs a
+// tenth; a drop-off on time earns two tenths back, a late one costs five.
+
+@overflow(wrap)
+pub fn stars_lost(stars: u32, lost: u32) -> u32 {
+    if lost + 10 < stars { stars - lost } else { 10 }
+}
+
+@overflow(wrap)
+pub fn stars_after(stars: u32, done: bool, late: bool) -> u32 {
+    if done {
+        if late { stars_lost(stars, 5) } else { std.num.min(stars + 2, 50) }
+    } else {
+        stars
+    }
+}
+
+@overflow(wrap)
+pub fn rated(pay: u32, stars: u32) -> u32 {
+    let x = pay * stars / 50
+    x - x % 100
+}
+
+/// The shift after a frame. When the frame ran no tick, nothing new is judged.
+@overflow(wrap)
+pub fn shift_advance(move s: Shift, ms: u32, input: Controls) -> Shift {
+    if !(s.phase is .Running) { return s }
+    let before = s.drive.tick
+    let w = advance(move s.drive, ms, input)
+    if w.tick == before { return Shift { drive: w, ..s } }
+    let live = judge(w.charges, s.live, w.tick)
+    let fresh = written(live, w.tick)
+    let points = s.points + points_in(fresh)
+    let arrived = at_order(s.order, w.leg, w.along, w.player.speed, w.place.is_side())
+    let done = arrived && s.order.aboard
+    let rate = stars_lost(s.stars, points_in(fresh))
+    let next = served_on(arrived, w.seed, s.order, w.leg, w.along, w.tick, s.served)
+    Shift {
+        points,
+        tickets: append(fresh, move s.tickets),
+        live,
+        phase: phase_after(crashed(w), points, w.tick),
+        order: next.0,
+        earned: s.earned + rated(next.1, rate),
+        served: s.served + base.bit(done),
+        stars: stars_after(rate, done, s.order.due < w.tick),
+        drive: w,
+    }
+}
+
+pub fn held_at() -> u32 { law.licence.HELD_AT_POINTS }
+
+pub fn points_of_rule(id: u32) -> u32 { law.rules.points_of(id) }
+
+/// Ticks left in the shift.
+@overflow(wrap)
+pub fn clock_left(s: Shift) -> u32 {
+    if s.drive.tick < SHIFT_TICKS { SHIFT_TICKS - s.drive.tick } else { 0 }
+}
+
+/// Where the order waits or goes, on the ground, for the renderer.
+pub fn order_point(s: Shift) -> game.world.Pt { stop_point(s.drive.seed, s.order) }
+
+/// The light the car drives toward, and the crossing it hangs at and the one
+/// behind it, for the renderer.
+pub fn light_state(w: World) -> u32 {
+    light_ahead(w.leg, w.place.is_side(), w.seed, w.tick)
+}
+
+pub fn light_node(w: World) -> game.world.Pt {
+    game.world.node(w.seed, toward_i(w.leg), toward_j(w.leg))
+}
+
+pub fn light_back(w: World) -> game.world.Pt {
+    game.world.node(
+        w.seed,
+        match w.leg {
+            .Leg { i, .. } => i
+            .Cut { ci, .. } => ci
+        },
+        match w.leg {
+            .Leg { j: j2, .. } => j2
+            .Cut { cj: cj2, .. } => cj2
+        },
+    )
+}
+
+/// The laws walk a whole cycle: at no point of it are both axes of a crossing
+/// green. A crossing's offset only shifts where in the cycle a tick falls.
+@overflow(wrap)
+pub fn never_both_green(count: u32) -> bool {
+    for t in 0..count {
+        let ew = light_of(t)
+        let ns = light_of((t + CYCLE_TICKS / 2) % CYCLE_TICKS)
+        if ew == 0 && ns == 0 { return false }
+    }
+    true
+}

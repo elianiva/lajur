@@ -1,0 +1,1074 @@
+// lajur — the sign catalogue: every rambu PM 13/2014 lists, table by table.
+//
+// The regulation enumerates signs by a code inside each Lampiran table, so a
+// code alone is ambiguous: 1a is a warning sign in Tabel II and a piktogram in
+// Tabel I. The catalogue keys each sign by table and code, written "II-1a".
+// The code after the dash is the regulation's own code, unchanged. A code that
+// the table gives two names carries both, separated by "; ".
+//
+// A group states its name, table and family once, for all of its signs, and
+// the number of signs the regulation lists in it, so a deleted entry shows.
+namespace law.signs
+
+/// The Lampiran tables, by the numeral that starts their codes.
+@derive(Copy, Eq, std.Name, std.Variants)
+pub enum Table {
+    @std.Name(text: "I")
+    Elektronik
+    @std.Name(text: "II")
+    Peringatan
+    @std.Name(text: "III")
+    Larangan
+    @std.Name(text: "IV")
+    Perintah
+    @std.Name(text: "V")
+    Petunjuk
+    @std.Name(text: "VI")
+    PeringatanSementara
+    @std.Name(text: "VII")
+    PapanTambahan
+}
+
+/// `duty` is the operative rule the sign posts: NoStopping charges a driver who
+/// stops, NoLeftTurn a driver who turns left. A warning or guidance sign posts
+/// none.
+@derive(Eq)
+pub struct Sign { code: str, meaning: str, duty: law.model.Duty = .NoDuty }
+
+@derive(Eq)
+pub struct Group {
+    name: str,
+    table: Table,
+    family: law.model.Sign,
+    size: u32,
+    signs: Vec<Sign> = [],
+}
+
+@derive(Eq)
+pub struct Supplement { group: str, meaning: str }
+
+// ---------------------------------------------------------------------------
+// The catalogue
+// ---------------------------------------------------------------------------
+
+pub fn catalogue() -> Vec<Group> {
+    [
+        Group {
+            name: "Piktogram Rambu Peringatan",
+            table: .Elektronik,
+            family: .Warning,
+            size: 29,
+            signs: [
+                Sign { code: "I-1a", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "I-1b", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "I-1c", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri" },
+                Sign { code: "I-1d", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kanan" },
+                Sign { code: "I-1e", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri" },
+                Sign { code: "I-1f", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kanan" },
+                Sign { code: "I-1g", meaning: "Peringatan Pengurangan Lajur Kiri" },
+                Sign { code: "I-1h", meaning: "Peringatan Pengurangan Lajur Kanan" },
+                Sign { code: "I-1i", meaning: "Peringatan Penambahan Lajur Kiri" },
+                Sign { code: "I-1j", meaning: "Peringatan Penambahan Lajur Kanan" },
+                Sign { code: "I-1k", meaning: "Peringatan Jembatan; Peringatan Penyempitan Bagan Jalinan Jalan Tertentu" },
+                Sign { code: "I-1l", meaning: "Peringatan Permukaan Jalan yang Licin" },
+                Sign { code: "I-1m", meaning: "Peringatan Lontaran Kerikil" },
+                Sign { code: "I-1n", meaning: "Peringatan Telah Terjadi Longsor pada Sebelah Kiri Sisi Jalan" },
+                Sign { code: "I-1o", meaning: "Peringatan Telah Terjadi Longsor pada Sebelah Kanan Sisi Jalan" },
+                Sign { code: "I-1p", meaning: "Peringatan Banyak Lalu Lintas Pejalan Kaki" },
+                Sign { code: "I-1q", meaning: "Peringatan Banyak Lalu Lintas Pejalan Kaki Anak-anak" },
+                Sign { code: "I-1r", meaning: "Peringatan Banyak Lalu Lintas Penyandang Cacat" },
+                Sign { code: "I-1s", meaning: "Peringatan Banyak Lalu Lintas Sepeda" },
+                Sign { code: "I-1t", meaning: "Peringatan Banyak Hewan Ternak Melintas" },
+                Sign { code: "I-1u", meaning: "Peringatan Banyak Hewan Liar Melintas" },
+                Sign { code: "I-1v", meaning: "Peringatan Kondisi Lalu Lintas Padat" },
+                Sign { code: "I-1w", meaning: "Peringatan Kecelakaan Tunggal" },
+                Sign { code: "I-1x", meaning: "Peringatan Kecelakaan Ganda" },
+                Sign { code: "I-1y", meaning: "Kondisi Cuaca Berkabut" },
+                Sign { code: "I-1z", meaning: "Kondisi Cuaca Hujan" },
+                Sign { code: "I-1aa", meaning: "Peringatan yang Ditegaskan Penjelasan Jenis Peringatan dengan Menggunakan Papan Tambahan" },
+                Sign { code: "I-1ab", meaning: "Peringatan Pekerjaan di Jalan" },
+                Sign { code: "I-1ac", meaning: "Peringatan Pengaturan Lalu Lintas oleh Petugas; Peringatan Pelaksanaan Inspeksi di Jalan; Peringatan Pelaksanaan Survey di Jalan" },
+            ],
+        },
+        Group {
+            name: "Pesan Peringatan",
+            table: .Elektronik,
+            family: .Warning,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Peringatan dan Pesan Peringatan",
+            table: .Elektronik,
+            family: .Warning,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Larangan",
+            table: .Elektronik,
+            family: .Prohibition,
+            size: 14,
+            signs: [
+                Sign { code: "I-4a", meaning: "Larangan Berjalan Terus karena Wajib Berhenti Sesaat dan/atau Melanjutkan Perjalanan Setelah Dipastikan Selamat dari Konflik Lalu Lintas dari Arah Lainnya", duty: .Stop },
+                Sign { code: "I-4b", meaning: "Larangan Berjalan Terus Sebelum Melaksanakan Kegiatan Tertentu, Contoh: Larangan Melanjutkan Perjalanan Sebelum Membayar Tarif Tol", duty: .Stop },
+                Sign { code: "I-4c", meaning: "Larangan Masuk bagi Kendaraan Bermotor dan Tidak Bermotor", duty: .NoEntry([.Any]) },
+                Sign { code: "I-4d", meaning: "Larangan Masuk bagi Sepeda Motor", duty: .NoEntry([.Motorcycle]) },
+                Sign { code: "I-4e", meaning: "Larangan Masuk bagi Kendaraan Bermotor Roda Tiga", duty: .NoEntry([.ThreeWheel]) },
+                Sign { code: "I-4f", meaning: "Larangan Masuk bagi Mobil Penumpang Perseorangan", duty: .NoEntry([.Car]) },
+                Sign { code: "I-4g", meaning: "Larangan Masuk bagi Mobil Barang", duty: .NoEntry([.Truck]) },
+                Sign { code: "I-4h", meaning: "Larangan Masuk bagi Kendaraan Bermotor Umum", duty: .NoEntry([.Public]) },
+                Sign { code: "I-4i", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Kereta Tempel", duty: .NoEntry([.Trailer]) },
+                Sign { code: "I-4j", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Berat Keseluruhan Sama atau Lebih dari 5 ton", duty: .WeightLimit(5) },
+                Sign { code: "I-4k", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Beban Sumbu Sama atau Lebih dari 8 ton", duty: .AxleLimit(8) },
+                Sign { code: "I-4l", meaning: "Larangan Mendekati Kendaraan di Depan dengan Jarak Sama atau Kurang dari ... m", duty: .NoCloseFollowing(0) },
+                Sign { code: "I-4m", meaning: "Larangan Menjalankan Kendaraan dengan Kecepatan Lebih dari 40 km/jam", duty: .MaxSpeed(40) },
+                Sign { code: "I-4n", meaning: "Batas Akhir Seluruh Larangan yang Dinyatakan oleh Satu atau Lebih Rambu Larangan", duty: .EndOfRestriction },
+            ],
+        },
+        Group {
+            name: "Pesan Larangan",
+            table: .Elektronik,
+            family: .Prohibition,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Larangan dan Pesan Larangan",
+            table: .Elektronik,
+            family: .Prohibition,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Perintah",
+            table: .Elektronik,
+            family: .Command,
+            size: 18,
+            signs: [
+                Sign { code: "I-7a", meaning: "Perintah Mengikuti ke Arah Kiri", duty: .KeepLeft },
+                Sign { code: "I-7b", meaning: "Perintah Mengikuti ke Arah Kanan", duty: .KeepRight },
+                Sign { code: "I-7c", meaning: "Perintah Belok ke Arah Kiri", duty: .TurnLeft },
+                Sign { code: "I-7d", meaning: "Perintah Belok ke Arah Kanan", duty: .TurnRight },
+                Sign { code: "I-7e", meaning: "Perintah Berjalan Lurus", duty: .GoStraight },
+                Sign { code: "I-7f", meaning: "Perintah Memilih Lurus atau Belok Kiri", duty: .ChoosePath },
+                Sign { code: "I-7g", meaning: "Perintah Memilih Lurus atau Belok Kanan", duty: .ChoosePath },
+                Sign { code: "I-7h", meaning: "Perintah Memasuki Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+                Sign { code: "I-7i", meaning: "Perintah Memasuki Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+                Sign { code: "I-7j", meaning: "Perintah Pilihan Memasuki Salah Satu Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+                Sign { code: "I-7k", meaning: "Kecepatan Minimum yang Diperintahkan, Contoh: 40 km/jam", duty: .MinSpeed(40) },
+                Sign { code: "I-7l", meaning: "Perintah Menggunakan Rantai Khusus Ban", duty: .UseChains },
+                Sign { code: "I-7m", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Sepeda Motor", duty: .UseLane(.Motorcycle) },
+                Sign { code: "I-7n", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Kendaraan Bermotor Umum", duty: .UseLane(.Public) },
+                Sign { code: "I-7o", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Mobil Barang", duty: .UseLane(.Truck) },
+                Sign { code: "I-7p", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Pejalan Kaki", duty: .UseLane(.Pedestrian) },
+                Sign { code: "I-7q", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Sepeda", duty: .UseLane(.Bicycle) },
+                Sign { code: "I-7r", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Delman", duty: .UseLane(.Delman) },
+            ],
+        },
+        Group {
+            name: "Pesan Perintah",
+            table: .Elektronik,
+            family: .Command,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Perintah dan Pesan Perintah",
+            table: .Elektronik,
+            family: .Command,
+            size: 0,
+        },
+        Group {
+            name: "Piktogram Rambu Petunjuk",
+            table: .Elektronik,
+            family: .Guidance,
+            size: 3,
+            signs: [
+                Sign { code: "I-10a", meaning: "Pendahulu Petunjuk Jurusan pada Persimpangan di Depan" },
+                Sign { code: "I-10b", meaning: "Rute Perjalanan" },
+                Sign { code: "I-10c", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jurusan yang Dituju" },
+            ],
+        },
+        Group {
+            name: "Pesan Petunjuk",
+            table: .Elektronik,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Peringatan Perubahan Kondisi Alinyemen Horizontal",
+            table: .Peringatan,
+            family: .Warning,
+            size: 23,
+            signs: [
+                Sign { code: "II-1a", meaning: "Peringatan Tikungan ke Kiri" },
+                Sign { code: "II-1b", meaning: "Peringatan Tikungan ke Kanan" },
+                Sign { code: "II-1c", meaning: "Peringatan Tikungan Ganda dengan Tikungan Pertama ke Kiri" },
+                Sign { code: "II-1d", meaning: "Peringatan Tikungan Ganda dengan Tikungan Pertama ke Kanan" },
+                Sign { code: "II-1e", meaning: "Peringatan Tikungan Tajam ke Kiri" },
+                Sign { code: "II-1f", meaning: "Peringatan Tikungan Tajam ke Kanan" },
+                Sign { code: "II-1g", meaning: "Peringatan Tikungan Tajam Ganda dengan Tikungan Pertama ke Kiri" },
+                Sign { code: "II-1h", meaning: "Peringatan Tikungan Tajam Ganda dengan Tikungan Pertama ke Kanan" },
+                Sign { code: "II-1i", meaning: "Peringatan Banyak Tikungan dengan Tikungan Pertama ke Kiri" },
+                Sign { code: "II-1j", meaning: "Peringatan Banyak Tikungan dengan Tikungan Pertama ke Kanan" },
+                Sign { code: "II-1k", meaning: "Peringatan Tikungan Memutar ke Kiri" },
+                Sign { code: "II-1l", meaning: "Peringatan Tikungan Memutar ke Kanan" },
+                Sign { code: "II-1m", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "II-1n", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "II-1o", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri" },
+                Sign { code: "II-1p", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kanan" },
+                Sign { code: "II-1q", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri" },
+                Sign { code: "II-1r", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kanan" },
+                Sign { code: "II-1s", meaning: "Peringatan Pengurangan Lajur Kiri" },
+                Sign { code: "II-1t", meaning: "Peringatan Pengurangan Lajur Kanan" },
+                Sign { code: "II-1u", meaning: "Peringatan Penambahan Lajur Kiri" },
+                Sign { code: "II-1v", meaning: "Peringatan Penambahan Lajur Kanan" },
+                Sign { code: "II-1w", meaning: "Peringatan Jembatan; Peringatan Penyempitan Bagan Jalinan Jalan Tertentu" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Perubahan Kondisi Alinyemen Vertikal",
+            table: .Peringatan,
+            family: .Warning,
+            size: 4,
+            signs: [
+                Sign { code: "II-2a", meaning: "Peringatan Turunan Landai" },
+                Sign { code: "II-2b", meaning: "Peringatan Turunan Curam" },
+                Sign { code: "II-2c", meaning: "Peringatan Tanjakan Landai" },
+                Sign { code: "II-2d", meaning: "Peringatan Tanjakan Curam" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Kondisi Jalan yang Berbahaya",
+            table: .Peringatan,
+            family: .Warning,
+            size: 10,
+            signs: [
+                Sign { code: "II-3a", meaning: "Peringatan Permukaan Jalan yang Licin" },
+                Sign { code: "II-3b", meaning: "Peringatan Bagian Tepi Jalan yang Tidak Sama Tinggi dengan Badan Jalan" },
+                Sign { code: "II-3c", meaning: "Peringatan Jurang" },
+                Sign { code: "II-3d", meaning: "Peringatan Tepi Air" },
+                Sign { code: "II-3e", meaning: "Peringatan Permukaan Jalan yang Cekung atau Berlubang" },
+                Sign { code: "II-3f", meaning: "Peringatan Permukaan Jalan yang Cembung; Peringatan Alat Pembatas Kecepatan" },
+                Sign { code: "II-3g", meaning: "Peringatan Jalan Bergelombang" },
+                Sign { code: "II-3h", meaning: "Peringatan Lontaran Kerikil" },
+                Sign { code: "II-3i", meaning: "Peringatan Bagian Tepi Jalan Sebelah Kiri yang Rawan Runtuh" },
+                Sign { code: "II-3j", meaning: "Peringatan Bagian Tepi Jalan Sebelah Kanan yang Rawan Runtuh" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Pengaturan Persinyalan",
+            table: .Peringatan,
+            family: .Warning,
+            size: 2,
+            signs: [
+                Sign { code: "II-4a1", meaning: "Peringatan Alat Pemberi Isyarat Lalu Lintas" },
+                Sign { code: "II-4a2", meaning: "Peringatan Lampu Isyarat Penyeberang Jalan" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Persimpangan Prioritas",
+            table: .Peringatan,
+            family: .Warning,
+            size: 19,
+            signs: [
+                Sign { code: "II-4b1", meaning: "Peringatan Simpang Empat Prioritas (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b2", meaning: "Peringatan Simpang Empat Prioritas (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b3", meaning: "Peringatan Bundaran dengan Prioritas" },
+                Sign { code: "II-4b4", meaning: "Peringatan Persimpangan Tiga Serong Kiri (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b5", meaning: "Peringatan Persimpangan Tiga Serong Kanan (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b6", meaning: "Peringatan Persimpangan Tiga Serong Kiri (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b7", meaning: "Peringatan Persimpangan Tiga Serong Kanan (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b8", meaning: "Peringatan Persimpangan Tiga Sisi Kiri (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b9", meaning: "Peringatan Persimpangan Tiga Sisi Kanan (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b10", meaning: "Peringatan Persimpangan Tiga Berganda Sisi Kiri dan Kanan (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b11", meaning: "Peringatan Persimpangan Tiga Berganda Sisi Kanan dan Kiri (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b12", meaning: "Peringatan Persimpangan Tiga Serong Kiri" },
+                Sign { code: "II-4b13", meaning: "Peringatan Persimpangan Tiga Serong Kanan" },
+                Sign { code: "II-4b14", meaning: "Peringatan Persimpangan Tiga Berganda Sisi Kiri (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b15", meaning: "Peringatan Persimpangan Tiga Berganda Sisi Kanan (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b16", meaning: "Peringatan Persimpangan Tiga Sisi Kiri (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b17", meaning: "Peringatan Persimpangan Tiga Sisi Kanan (Ditempatkan pada Lengan Mayor)" },
+                Sign { code: "II-4b18", meaning: "Peringatan Persimpangan Tiga Tipe T (Ditempatkan pada Lengan Minor)" },
+                Sign { code: "II-4b19", meaning: "Peringatan Persimpangan Tiga Tipe Y" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Konstruksi Pemisah Jalur Lalu Lintas",
+            table: .Peringatan,
+            family: .Warning,
+            size: 4,
+            signs: [
+                Sign { code: "II-4c1", meaning: "Peringatan Awal Pembatas Konstruksi Fisik Pemisah Jalur Lalu Lintas Dua Arah" },
+                Sign { code: "II-4c2", meaning: "Peringatan Akhir Pembatas Konstruksi Fisik Pemisah Jalur Lalu Lintas Dua Arah" },
+                Sign { code: "II-4c3", meaning: "Peringatan Awal Pembatas Konstruksi Fisik Pemisah Jalur Lalu Lintas Satu Arah; Peringatan Awal Pembatas Konstruksi Fisik Pemisah Lajur Lalu Lintas" },
+                Sign { code: "II-4c4", meaning: "Peringatan Akhir Pembatas Konstruksi Fisik Pemisah Jalur Lalu Lintas Satu Arah; Peringatan Akhir Pembatas Konstruksi Fisik Pemisah Lajur Lalu Lintas" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Lalu Lintas Kendaraan Bermotor",
+            table: .Peringatan,
+            family: .Warning,
+            size: 6,
+            signs: [
+                Sign { code: "II-5a", meaning: "Peringatan Banyak Lalu Lintas Angkutan Barang" },
+                Sign { code: "II-5b", meaning: "Peringatan Banyak Lalu Lintas Angkutan Barang Tipe Curah/Cair" },
+                Sign { code: "II-5c", meaning: "Peringatan Banyak Lalu Lintas Angkutan Barang Berbahaya dan Beracun" },
+                Sign { code: "II-5d", meaning: "Peringatan Banyak Lalu Lintas Angkutan Barang Mudah Terbakar" },
+                Sign { code: "II-5e", meaning: "Peringatan Banyak Lalu Lintas Angkutan Umum" },
+                Sign { code: "II-5f", meaning: "Peringatan Banyak Lalu Lintas Kendaraan Berat" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Selain Lalu Lintas Kendaraan Bermotor",
+            table: .Peringatan,
+            family: .Warning,
+            size: 7,
+            signs: [
+                Sign { code: "II-6a", meaning: "Peringatan Banyak Lalu Lintas Pejalan Kaki Menggunakan Fasilitas Penyeberangan" },
+                Sign { code: "II-6b", meaning: "Peringatan Banyak Lalu Lintas Pejalan Kaki" },
+                Sign { code: "II-6c", meaning: "Peringatan Banyak Lalu Lintas Pejalan Kaki Anak-anak" },
+                Sign { code: "II-6d", meaning: "Peringatan Banyak Lalu Lintas Penyandang Cacat" },
+                Sign { code: "II-6e", meaning: "Peringatan Banyak Lalu Lintas Sepeda" },
+                Sign { code: "II-6f", meaning: "Peringatan Banyak Hewan Ternak Melintas" },
+                Sign { code: "II-6g", meaning: "Peringatan Banyak Hewan Liar Melintas" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Kawasan Rawan Bencana",
+            table: .Peringatan,
+            family: .Warning,
+            size: 3,
+            signs: [
+                Sign { code: "II-7a", meaning: "Peringatan Kawasan Rawan Bencana Tsunami" },
+                Sign { code: "II-7b", meaning: "Peringatan Kawasan Rawan Bencana Gempa Bumi" },
+                Sign { code: "II-7c", meaning: "Peringatan Kawasan Rawan Bencana Gunung Api" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Lainnya",
+            table: .Peringatan,
+            family: .Warning,
+            size: 10,
+            signs: [
+                Sign { code: "II-8a", meaning: "Peringatan yang Ditegaskan Penjelasan Jenis Peringatan dengan Menggunakan Papan Tambahan" },
+                Sign { code: "II-8b", meaning: "Peringatan Pekerjaan di Jalan" },
+                Sign { code: "II-8c", meaning: "Peringatan Tinggi Ruang Bebas (... m)" },
+                Sign { code: "II-8d", meaning: "Peringatan Lebar Ruang Bebas (... m)" },
+                Sign { code: "II-8e", meaning: "Peringatan Pintu Perlintasan Sebidang Kereta Api" },
+                Sign { code: "II-8f", meaning: "Peringatan Perlintasan Sebidang Kereta Api tanpa Pintu" },
+                Sign { code: "II-8g", meaning: "Peringatan Lalu Lintas Pesawat Terbang yang Terbang Rendah" },
+                Sign { code: "II-8h", meaning: "Peringatan Hembusan Angin Kencang" },
+                Sign { code: "II-8i", meaning: "Peringatan Lalu Lintas Dua Arah" },
+                Sign { code: "II-8j", meaning: "Peringatan Jembatan Angkat" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan dengan Kata-kata",
+            table: .Peringatan,
+            family: .Warning,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Keterangan Tambahan tentang Jarak Lokasi Kritis",
+            table: .Peringatan,
+            family: .Warning,
+            size: 3,
+            signs: [
+                Sign { code: "II-10a", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 450 m dari Lokasi Rambu" },
+                Sign { code: "II-10b", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 300 m dari Lokasi Rambu" },
+                Sign { code: "II-10c", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 150 m dari Lokasi Rambu" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Pengarah Gerakan Lalu Lintas",
+            table: .Peringatan,
+            family: .Warning,
+            size: 5,
+            signs: [
+                Sign { code: "II-11a", meaning: "Peringatan Rintangan atau Objek Berbahaya pada Sisi Jalan Sebelah Kiri (Hanya Dapat Melakukan Gerakan Lalu Lintas pada Sisi Sebelah Kanan)" },
+                Sign { code: "II-11b", meaning: "Peringatan Rintangan atau Objek Berbahaya pada Sisi Jalan Sebelah Kanan (Hanya Dapat Melakukan Gerakan Lalu Lintas pada Sisi Sebelah Kiri)" },
+                Sign { code: "II-11c", meaning: "Peringatan Rintangan atau Objek Berbahaya pada Pemisah Lajur atau Jalur (Dapat Melakukan Gerakan Lalu Lintas pada Kedua Sisi)" },
+                Sign { code: "II-11d", meaning: "Pengarah Tikungan ke Kiri" },
+                Sign { code: "II-11e", meaning: "Pengarah Tikungan ke Kanan" },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Berjalan Terus",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 6,
+            signs: [
+                Sign { code: "III-1a", meaning: "Larangan Berjalan Terus karena Wajib Berhenti Sesaat dan/atau Melanjutkan Perjalanan Setelah Dipastikan Selamat dari Konflik Lalu Lintas dari Arah Lainnya", duty: .Stop },
+                Sign { code: "III-1b", meaning: "Larangan Berjalan Terus karena Wajib Memberi Prioritas kepada Arus Lalu Lintas dari Arah yang Diberi Prioritas", duty: .GiveWay },
+                Sign { code: "III-1c", meaning: "Larangan Berjalan Terus Sebelum Melaksanakan Kegiatan Tertentu, Contoh: Larangan Melanjutkan Perjalanan Sebelum Membayar Tarif Tol", duty: .Stop },
+                Sign { code: "III-1d", meaning: "Larangan Berjalan Terus pada Bagian Jalan Tertentu Sebelum Mendahulukan Arus Lalu Lintas yang Datang dari Arah Berlawanan", duty: .GiveWay },
+                Sign { code: "III-1e", meaning: "Larangan Berjalan Terus pada Perlintasan Sebidang Lintasan Kereta Api Jalur Tunggal Sebelum Mendapatkan Kepastian Selamat dari Konflik", duty: .Stop },
+                Sign { code: "III-1f", meaning: "Larangan Berjalan Terus pada Perlintasan Sebidang Lintasan Kereta Api Jalur Ganda Sebelum Mendapatkan Kepastian Selamat dari Konflik", duty: .Stop },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Masuk bagi Kendaraan Bermotor dan Tidak Bermotor",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 2,
+            signs: [
+                Sign { code: "III-2a1", meaning: "Larangan Masuk bagi Kendaraan Bermotor dan Tidak Bermotor dari Kedua Arah", duty: .NoEntry([.Any]) },
+                Sign { code: "III-2a2", meaning: "Larangan Masuk bagi Kendaraan Bermotor dan Tidak Bermotor", duty: .NoEntry([.Any]) },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Masuk bagi Kendaraan Bermotor Jenis Tertentu",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 13,
+            signs: [
+                Sign { code: "III-2b1", meaning: "Larangan Masuk bagi Sepeda Motor", duty: .NoEntry([.Motorcycle]) },
+                Sign { code: "III-2b2", meaning: "Larangan Masuk bagi Kendaraan Bermotor Roda Tiga", duty: .NoEntry([.ThreeWheel]) },
+                Sign { code: "III-2b3", meaning: "Larangan Masuk bagi Mobil Penumpang", duty: .NoEntry([.Car]) },
+                Sign { code: "III-2b4", meaning: "Larangan Masuk bagi Mobil Barang", duty: .NoEntry([.Truck]) },
+                Sign { code: "III-2b5", meaning: "Larangan Masuk bagi Mobil Bus", duty: .NoEntry([.Bus]) },
+                Sign { code: "III-2b6", meaning: "Larangan Masuk bagi Kendaraan Khusus", duty: .NoEntry([.Special]) },
+                Sign { code: "III-2b7", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Kereta Tempel", duty: .NoEntry([.Trailer]) },
+                Sign { code: "III-2b8", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Kereta Gandeng", duty: .NoEntry([.Trailer]) },
+                Sign { code: "III-2b9", meaning: "Larangan Masuk bagi Sepeda Motor dan Mobil Penumpang", duty: .NoEntry([.Motorcycle, .Car]) },
+                Sign { code: "III-2b10", meaning: "Larangan Masuk bagi Mobil Penumpang Perseorangan dan Mobil Barang", duty: .NoEntry([.Car, .Truck]) },
+                Sign { code: "III-2b11", meaning: "Larangan Masuk bagi Mobil Barang dan Kendaraan Bermotor Umum", duty: .NoEntry([.Truck, .Public]) },
+                Sign { code: "III-2b12", meaning: "Larangan Masuk bagi Sepeda Motor, Mobil Penumpang Perseorangan dan Mobil Barang", duty: .NoEntry([.Motorcycle, .Car, .Truck]) },
+                Sign { code: "III-2b13", meaning: "Larangan Masuk bagi Mobil Penumpang Perseorangan, Mobil Barang dan Kendaraan Bermotor Umum", duty: .NoEntry([.Car, .Truck, .Public]) },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Masuk bagi Kendaraan Tidak Bermotor Jenis Tertentu",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 9,
+            signs: [
+                Sign { code: "III-2c1", meaning: "Larangan Masuk bagi Pejalan Kaki", duty: .NoEntry([.Pedestrian]) },
+                Sign { code: "III-2c2", meaning: "Larangan Masuk bagi Gerobak Dorong dan Sejenisnya", duty: .NoEntry([.Cart]) },
+                Sign { code: "III-2c3", meaning: "Larangan Masuk bagi Sepeda", duty: .NoEntry([.Bicycle]) },
+                Sign { code: "III-2c4", meaning: "Larangan Masuk bagi Becak", duty: .NoEntry([.Becak]) },
+                Sign { code: "III-2c5", meaning: "Larangan Masuk bagi Pedati", duty: .NoEntry([.Pedati]) },
+                Sign { code: "III-2c6", meaning: "Larangan Masuk bagi Delman/Dokar", duty: .NoEntry([.Delman]) },
+                Sign { code: "III-2c7", meaning: "Larangan Masuk bagi Sepeda dan Becak", duty: .NoEntry([.Bicycle, .Becak]) },
+                Sign { code: "III-2c8", meaning: "Larangan Masuk bagi Delman dan Pedati", duty: .NoEntry([.Delman, .Pedati]) },
+                Sign { code: "III-2c9", meaning: "Larangan Masuk bagi Semua Jenis Kendaraan Tidak Bermotor", duty: .NoEntry([.NonMotorized]) },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Masuk bagi Kendaraan dengan Berat dan Dimensi Tertentu",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 12,
+            signs: [
+                Sign { code: "III-2d1", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Panjang Lebih dari ... m", duty: .LengthLimit(0) },
+                Sign { code: "III-2d2", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Tinggi Lebih dari ... m", duty: .HeightLimit(0) },
+                Sign { code: "III-2d3", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Lebar Lebih dari ... m", duty: .WidthLimit(0) },
+                Sign { code: "III-2d4", meaning: "Larangan Masuk bagi Kendaraan Tidak Bermotor dengan Panjang Lebih dari ... m", duty: .LengthLimit(0) },
+                Sign { code: "III-2d5", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Jumlah Berat yang Diizinkan (JBI) Sama atau Lebih dari 5 ton", duty: .WeightLimit(5) },
+                Sign { code: "III-2d6", meaning: "Larangan Masuk bagi Kendaraan Bermotor Roda Tunggal dengan Muatan Sumbu Terberat (MST) Sama atau Lebih dari 8 ton", duty: .AxleLimit(8) },
+                Sign { code: "III-2d7", meaning: "Larangan Masuk bagi Kendaraan Bermotor Roda Ganda atau Lebih dengan Muatan Sumbu Terberat (MST) Sama atau Lebih dari 8 ton", duty: .AxleLimit(8) },
+                Sign { code: "III-2d8", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Roda Tunggal pada Ujung Sumbu dengan Berat Muatan Sama atau Lebih dari 8 ton", duty: .AxleLimit(8) },
+                Sign { code: "III-2d9", meaning: "Larangan Masuk bagi Kendaraan Bermotor dengan Roda Ganda atau Lebih pada Ujung Sumbu dengan Berat Muatan Sama atau Lebih dari 8 ton", duty: .AxleLimit(8) },
+                Sign { code: "III-2d10", meaning: "Larangan Masuk bagi Kendaraan dengan Ukuran Lebar Melebihi 2.500 Milimeter, Ukuran Panjang Melebihi 18.000 Milimeter, Ukuran Paling Tinggi 4.200 Milimeter, dan Muatan Sumbu Terberat 10 ton", duty: .DimensionLimit { width: 2500, length: 18000, height: 4200, axle: 10 } },
+                Sign { code: "III-2d11", meaning: "Larangan Masuk bagi Kendaraan dengan Ukuran Lebar Melebihi 2.500 Milimeter, Ukuran Panjang Melebihi 12.000 Milimeter, Ukuran Paling Tinggi 4.200 Milimeter, dan Muatan Sumbu Terberat 8 ton", duty: .DimensionLimit { width: 2500, length: 12000, height: 4200, axle: 8 } },
+                Sign { code: "III-2d12", meaning: "Larangan Masuk bagi Kendaraan dengan Ukuran Lebar Melebihi 2.100 Milimeter, Ukuran Panjang Melebihi 9.000 Milimeter, Ukuran Paling Tinggi 3.500 Milimeter, dan Muatan Sumbu Terberat 8 ton", duty: .DimensionLimit { width: 2100, length: 9000, height: 3500, axle: 8 } },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Parkir dan Berhenti",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 2,
+            signs: [
+                Sign { code: "III-3a", meaning: "Larangan Berhenti", duty: .NoStopping },
+                Sign { code: "III-3b", meaning: "Larangan Parkir", duty: .NoParking },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Pergerakan Lalu Lintas Tertentu",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 8,
+            signs: [
+                Sign { code: "III-4a", meaning: "Larangan Berjalan Terus", duty: .Stop },
+                Sign { code: "III-4b", meaning: "Larangan Belok Kiri", duty: .NoLeftTurn },
+                Sign { code: "III-4c", meaning: "Larangan Belok Kanan", duty: .NoRightTurn },
+                Sign { code: "III-4d", meaning: "Larangan Menyalip Kendaraan Lain", duty: .NoOvertaking },
+                Sign { code: "III-4e", meaning: "Larangan Memutar Balik", duty: .NoUTurn },
+                Sign { code: "III-4f", meaning: "Larangan Memutar Balik dan Belok Kanan", duty: .NoUTurnOrRight },
+                Sign { code: "III-4g", meaning: "Larangan Mendekati Kendaraan di Depan dengan Jarak Sama atau Kurang dari ... m", duty: .NoCloseFollowing(0) },
+                Sign { code: "III-4h", meaning: "Larangan Menjalankan Kendaraan dengan Kecepatan Lebih dari yang Tertulis, Contoh: Kecepatan Maksimum Kendaraan yang Dilarang adalah 50 km/jam", duty: .MaxSpeed(50) },
+            ],
+        },
+        Group {
+            name: "Rambu Larangan Membunyikan Isyarat Suara",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Larangan dengan Kata-kata",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Batas Akhir Larangan",
+            table: .Larangan,
+            family: .Prohibition,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Perintah Mematuhi Arah yang Ditunjuk",
+            table: .Perintah,
+            family: .Command,
+            size: 6,
+            signs: [
+                Sign { code: "IV-1a", meaning: "Perintah Mengikuti ke Arah Kiri", duty: .KeepLeft },
+                Sign { code: "IV-1b", meaning: "Perintah Mengikuti ke Arah Kanan", duty: .KeepRight },
+                Sign { code: "IV-1c", meaning: "Perintah Belok ke Arah Kiri", duty: .TurnLeft },
+                Sign { code: "IV-1d", meaning: "Perintah Belok ke Arah Kanan", duty: .TurnRight },
+                Sign { code: "IV-1e", meaning: "Perintah Berjalan Lurus", duty: .GoStraight },
+                Sign { code: "IV-1f", meaning: "Perintah Mengikuti Arah yang Ditunjukkan saat Memasuki Bundaran", duty: .Roundabout },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Memilih Salah Satu Arah yang Ditunjuk",
+            table: .Perintah,
+            family: .Command,
+            size: 2,
+            signs: [
+                Sign { code: "IV-2a", meaning: "Perintah Memilih Lurus atau Belok Kiri", duty: .ChoosePath },
+                Sign { code: "IV-2b", meaning: "Perintah Memilih Lurus atau Belok Kanan", duty: .ChoosePath },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Memasuki Bagian Jalan Tertentu",
+            table: .Perintah,
+            family: .Command,
+            size: 3,
+            signs: [
+                Sign { code: "IV-3a", meaning: "Perintah Memasuki Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+                Sign { code: "IV-3b", meaning: "Perintah Memasuki Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+                Sign { code: "IV-3c", meaning: "Perintah Pilihan Memasuki Salah Satu Jalur atau Lajur yang Ditunjuk", duty: .UseLane(.Any) },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Batas Minimum Kecepatan",
+            table: .Perintah,
+            family: .Command,
+            size: 1,
+            signs: [
+                Sign { code: "IV-4", meaning: "Kecepatan Minimum yang Diperintahkan, Contoh: 50 km/jam", duty: .MinSpeed(50) },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Penggunaan Rantai Ban",
+            table: .Perintah,
+            family: .Command,
+            size: 1,
+            signs: [
+                Sign { code: "IV-5", meaning: "Perintah Menggunakan Rantai Khusus Ban", duty: .UseChains },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Kendaraan Bermotor",
+            table: .Perintah,
+            family: .Command,
+            size: 3,
+            signs: [
+                Sign { code: "IV-6a1", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Sepeda Motor", duty: .UseLane(.Motorcycle) },
+                Sign { code: "IV-6a2", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Mobil Bus", duty: .UseLane(.Bus) },
+                Sign { code: "IV-6a3", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Mobil Barang", duty: .UseLane(.Truck) },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Kendaraan Tidak Bermotor",
+            table: .Perintah,
+            family: .Command,
+            size: 7,
+            signs: [
+                Sign { code: "IV-6b1", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Pejalan Kaki", duty: .UseLane(.Pedestrian) },
+                Sign { code: "IV-6b2", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Penunggang Kuda", duty: .UseLane(.HorseRider) },
+                Sign { code: "IV-6b3", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Sepeda", duty: .UseLane(.Bicycle) },
+                Sign { code: "IV-6b4", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Becak", duty: .UseLane(.Becak) },
+                Sign { code: "IV-6b5", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Pedati", duty: .UseLane(.Pedati) },
+                Sign { code: "IV-6b6", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Delman", duty: .UseLane(.Delman) },
+                Sign { code: "IV-6b7", meaning: "Perintah Menggunakan Jalur atau Lajur Lalu Lintas Khusus Kendaraan Tidak Bermotor", duty: .UseLane(.NonMotorized) },
+            ],
+        },
+        Group {
+            name: "Rambu Batas Akhir Perintah Tertentu",
+            table: .Perintah,
+            family: .Command,
+            size: 2,
+            signs: [
+                Sign { code: "IV-7a", meaning: "Batas Akhir Kecepatan Minimum yang Diperintahkan", duty: .EndOfRestriction },
+                Sign { code: "IV-7b", meaning: "Batas Akhir Perintah Menggunakan Rantai Khusus Ban", duty: .EndOfRestriction },
+            ],
+        },
+        Group {
+            name: "Rambu Perintah dengan Kata-kata",
+            table: .Perintah,
+            family: .Command,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Petunjuk Pendahulu Jurusan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 6,
+            signs: [
+                Sign { code: "V-1a", meaning: "Pendahulu Petunjuk Jurusan pada Persimpangan di Depan" },
+                Sign { code: "V-1b", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jurusan yang Dituju" },
+                Sign { code: "V-1c", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jalur atau Lajur untuk Mencapai Jurusan yang Dituju pada Pintu Keluar Jalan Tol" },
+                Sign { code: "V-1d", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jalur atau Lajur Sebelah Kiri untuk Mencapai Jurusan yang Dituju" },
+                Sign { code: "V-1e", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jalur atau Lajur Sebelah Kanan untuk Mencapai Jurusan yang Dituju" },
+                Sign { code: "V-1f", meaning: "Pendahulu Petunjuk Jurusan yang Menunjukkan Jarak Jurusan yang Dituju" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Jurusan Wilayah dan Lokasi Tertentu",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Petunjuk Jurusan Khusus Lokasi dan Kawasan Wisata",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Petunjuk Batas Wilayah",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-3a", meaning: "Rambu Petunjuk Batas Awal Wilayah (Contoh: Kabupaten Toli-Toli)" },
+                Sign { code: "V-3b", meaning: "Rambu Petunjuk Batas Akhir Wilayah (Contoh: Kabupaten Toli-Toli)" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Batas Jalan Tol",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 4,
+            signs: [
+                Sign { code: "V-4a", meaning: "Rambu Petunjuk Batas Awal Jalan Tol" },
+                Sign { code: "V-4b", meaning: "Rambu Petunjuk Batas Akhir Jalan Tol" },
+                Sign { code: "V-4c", meaning: "Rambu Petunjuk Batas Awal Jalan Tol Lingkar Dalam" },
+                Sign { code: "V-4d", meaning: "Rambu Petunjuk Batas Akhir Jalan Tol Lingkar Dalam" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Simpul Transportasi",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 4,
+            signs: [
+                Sign { code: "V-5a1", meaning: "Petunjuk Lokasi Terminal Kendaraan Bermotor Umum" },
+                Sign { code: "V-5a2", meaning: "Petunjuk Lokasi Stasiun Kereta Api" },
+                Sign { code: "V-5a3", meaning: "Petunjuk Lokasi Pelabuhan" },
+                Sign { code: "V-5a4", meaning: "Petunjuk Lokasi Bandar Udara" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Kebersihan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-5b1", meaning: "Petunjuk Lokasi Tempat Penampungan Sampah" },
+                Sign { code: "V-5b2", meaning: "Petunjuk Lokasi Tempat Pembuangan Sampah" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Komunikasi",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-5c1", meaning: "Petunjuk Lokasi Kantor Pos" },
+                Sign { code: "V-5c2", meaning: "Petunjuk Lokasi Telepon Umum" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Pemberhentian Angkutan Umum",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 3,
+            signs: [
+                Sign { code: "V-5d1", meaning: "Petunjuk Lokasi Fasilitas Pemberhentian Mobil Bus Umum" },
+                Sign { code: "V-5d2", meaning: "Petunjuk Lokasi Fasilitas Pangkalan Taksi" },
+                Sign { code: "V-5d3", meaning: "Petunjuk Lokasi Fasilitas Pemberhentian dan/atau Pangkalan Angkutan Umum Selain Mobil Bus Umum dan Taksi" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Penyeberangan Pejalan Kaki",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Parkir",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-5f1", meaning: "Petunjuk Lokasi Fasilitas Parkir" },
+                Sign { code: "V-5f2", meaning: "Petunjuk Lokasi Fasilitas Parkir Tertentu, Contoh: Petunjuk Lokasi Fasilitas Parkir Penyandang Cacat" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Terowongan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-5g1", meaning: "Petunjuk Awal Terowongan" },
+                Sign { code: "V-5g2", meaning: "Petunjuk Akhir Terowongan" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Fasilitas Tanggap Bencana",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 6,
+            signs: [
+                Sign { code: "V-5h1", meaning: "Petunjuk Jalur Evakuasi Tsunami" },
+                Sign { code: "V-5h2", meaning: "Petunjuk Jalur Evakuasi Gempa Bumi" },
+                Sign { code: "V-5h3", meaning: "Petunjuk Jalur Evakuasi Gunung Meletus" },
+                Sign { code: "V-5h4", meaning: "Petunjuk Lokasi Tempat Berkumpul Darurat" },
+                Sign { code: "V-5h5", meaning: "Petunjuk Lokasi Tempat Kemah Pengungsian" },
+                Sign { code: "V-5h6", meaning: "Petunjuk Lokasi Bangunan Pengungsian" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Peribadatan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 4,
+            signs: [
+                Sign { code: "V-6a1", meaning: "Petunjuk Lokasi Masjid" },
+                Sign { code: "V-6a2", meaning: "Petunjuk Lokasi Gereja" },
+                Sign { code: "V-6a3", meaning: "Petunjuk Lokasi Wihara" },
+                Sign { code: "V-6a4", meaning: "Petunjuk Lokasi Pura" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Pemerintahan dan Pelayanan Umum",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 8,
+            signs: [
+                Sign { code: "V-6b1", meaning: "Petunjuk Lokasi Rumah Sakit" },
+                Sign { code: "V-6b2", meaning: "Petunjuk Lokasi Balai Kesehatan, Puskesmas, Balai Pertolongan Pertama dan yang Sejenis" },
+                Sign { code: "V-6b3", meaning: "Petunjuk Lokasi Apotek" },
+                Sign { code: "V-6b4", meaning: "Petunjuk Lokasi SPBU" },
+                Sign { code: "V-6b5", meaning: "Petunjuk Lokasi Unit Pelaksana Pengujian Berkala Kendaraan Bermotor" },
+                Sign { code: "V-6b6", meaning: "Petunjuk Lokasi Unit Pelaksana Pengujian dan/atau Pemeriksaan Salah Satu Unsur Laik Jalan Kendaraan Bermotor, Contoh: Pemeriksaan Emisi Kendaraan Bermotor" },
+                Sign { code: "V-6b7", meaning: "Petunjuk Lokasi Unit Pelaksana Penimbangan Kendaraan Bermotor" },
+                Sign { code: "V-6b8", meaning: "Petunjuk Lokasi Museum" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Perbelanjaan dan Niaga",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 5,
+            signs: [
+                Sign { code: "V-6c1", meaning: "Petunjuk Lokasi Pusat Perbelanjaan dan Pasar" },
+                Sign { code: "V-6c2", meaning: "Petunjuk Lokasi Rumah Makan" },
+                Sign { code: "V-6c3", meaning: "Petunjuk Lokasi Tempat Penjualan Minuman" },
+                Sign { code: "V-6c4", meaning: "Petunjuk Lokasi Penginapan" },
+                Sign { code: "V-6c5", meaning: "Petunjuk Lokasi Bengkel Kendaraan Bermotor" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Rekreasi dan Kebudayaan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 7,
+            signs: [
+                Sign { code: "V-6d1", meaning: "Petunjuk Lokasi Taman" },
+                Sign { code: "V-6d2", meaning: "Petunjuk Lokasi Rute Lintas Alam" },
+                Sign { code: "V-6d3", meaning: "Petunjuk Lokasi Perkemahan" },
+                Sign { code: "V-6d4", meaning: "Petunjuk Lokasi Perkemahan Menggunakan Kereta Kemah" },
+                Sign { code: "V-6d5", meaning: "Petunjuk Lokasi Perkemahan dan Perkemahan Menggunakan Kereta Kemah" },
+                Sign { code: "V-6d6", meaning: "Petunjuk Lokasi Vila" },
+                Sign { code: "V-6d7", meaning: "Petunjuk Lokasi Pantai" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Sarana Olahraga dan Lapangan Terbuka",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 4,
+            signs: [
+                Sign { code: "V-6e1", meaning: "Petunjuk Lokasi Lapangan Terbuka" },
+                Sign { code: "V-6e2", meaning: "Petunjuk Lokasi Gedung Olah Raga" },
+                Sign { code: "V-6e3", meaning: "Petunjuk Lokasi Kolam Renang" },
+                Sign { code: "V-6e4", meaning: "Petunjuk Lokasi Stadium Olah Raga" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Lokasi Fasilitas Pendidikan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 2,
+            signs: [
+                Sign { code: "V-6f1", meaning: "Petunjuk Lokasi Sekolah" },
+                Sign { code: "V-6f2", meaning: "Petunjuk Lokasi Perpustakaan" },
+            ],
+        },
+        Group {
+            name: "Rambu Petunjuk Pengaturan Lalu Lintas",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 9,
+            signs: [
+                Sign { code: "V-7a", meaning: "Petunjuk Sistem Satu Arah" },
+                Sign { code: "V-7b", meaning: "Petunjuk Sistem Satu Arah ke Kiri" },
+                Sign { code: "V-7c", meaning: "Petunjuk Sistem Satu Arah ke Kanan" },
+                Sign { code: "V-7d", meaning: "Petunjuk Jalan Buntu di Depan" },
+                Sign { code: "V-7e", meaning: "Petunjuk Jalan Buntu pada Belokan Sebelah Kanan" },
+                Sign { code: "V-7f", meaning: "Petunjuk Mendapatkan Prioritas Melanjutkan Perjalanan dari Arah Berlawanan" },
+                Sign { code: "V-7g", meaning: "Petunjuk Lokasi Putar Balik" },
+                Sign { code: "V-7h", meaning: "Petunjuk Awal Bagian Jalan untuk Kendaraan Bermotor" },
+                Sign { code: "V-7i", meaning: "Petunjuk Akhir Bagian Jalan untuk Kendaraan Bermotor" },
+            ],
+        },
+        Group {
+            name: "Papan Nama Jalan",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Petunjuk dengan Kata-kata",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 0,
+        },
+        Group {
+            name: "Bentuk Nomor Rute",
+            table: .Petunjuk,
+            family: .Guidance,
+            size: 5,
+            signs: [
+                Sign { code: "V-10a", meaning: "Menyatakan Nomor Rute Asian Highway" },
+                Sign { code: "V-10b", meaning: "Menyatakan Nomor Rute Jalan Nasional" },
+                Sign { code: "V-10c", meaning: "Menyatakan Nomor Rute Jalan Provinsi" },
+                Sign { code: "V-10d", meaning: "Menyatakan Nomor Rute Jalan Kabupaten" },
+                Sign { code: "V-10e", meaning: "Menyatakan Nomor Rute Jalan Kota" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Sementara Perubahan Kondisi Alinyemen Horizontal",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 13,
+            signs: [
+                Sign { code: "VI-1a", meaning: "Peringatan Gerakan Belok Kiri" },
+                Sign { code: "VI-1b", meaning: "Peringatan Gerakan Belok Kanan" },
+                Sign { code: "VI-1c", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "VI-1d", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri dan Kanan" },
+                Sign { code: "VI-1e", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kiri" },
+                Sign { code: "VI-1f", meaning: "Peringatan Penyempitan Badan Jalan di Bagian Kanan" },
+                Sign { code: "VI-1g", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kiri" },
+                Sign { code: "VI-1h", meaning: "Peringatan Pelebaran Badan Jalan di Bagian Kanan" },
+                Sign { code: "VI-1i", meaning: "Peringatan Pengurangan Lajur Kiri" },
+                Sign { code: "VI-1j", meaning: "Peringatan Pengurangan Lajur Kanan" },
+                Sign { code: "VI-1k", meaning: "Peringatan Penambahan Lajur Kiri" },
+                Sign { code: "VI-1l", meaning: "Peringatan Penambahan Lajur Kanan" },
+                Sign { code: "VI-1m", meaning: "Peringatan Penyempitan Bagan Jalinan Jalan Tertentu" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Sementara Kondisi Jalan yang Berbahaya",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 3,
+            signs: [
+                Sign { code: "VI-2a", meaning: "Peringatan Permukaan Jalan yang Licin" },
+                Sign { code: "VI-2b", meaning: "Peringatan Bagian Tepi Jalan yang Tidak Sama Tinggi dengan Badan Jalan" },
+                Sign { code: "VI-2c", meaning: "Peringatan Lontaran Kerikil" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Sementara Rintangan di Jalan",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 8,
+            signs: [
+                Sign { code: "VI-3a", meaning: "Peringatan Bagian Awal Rintangan pada Sisi Kiri Jalan" },
+                Sign { code: "VI-3b", meaning: "Peringatan Bagian Awal Rintangan pada Sisi Kanan Jalan" },
+                Sign { code: "VI-3c", meaning: "Peringatan Bagian Akhir Rintangan pada Sisi Kiri Jalan" },
+                Sign { code: "VI-3d", meaning: "Peringatan Bagian Akhir Rintangan pada Sisi Kanan Jalan" },
+                Sign { code: "VI-3e", meaning: "Peringatan Bagian Awal Rintangan yang Memisahkan Lajur" },
+                Sign { code: "VI-3f", meaning: "Peringatan Bagian Akhir Rintangan yang Memisahkan Lajur" },
+                Sign { code: "VI-3g", meaning: "Peringatan Bagian Awal Rintangan yang Memisahkan Jalur" },
+                Sign { code: "VI-3h", meaning: "Peringatan Bagian Akhir Rintangan yang Memisahkan Jalur" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Sementara Lainnya",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 6,
+            signs: [
+                Sign { code: "VI-4a", meaning: "Peringatan yang Ditegaskan Penjelasan Jenis Peringatan dengan Menggunakan Papan Tambahan" },
+                Sign { code: "VI-4b", meaning: "Peringatan Pekerjaan di Jalan" },
+                Sign { code: "VI-4c", meaning: "Peringatan Tinggi Ruang Bebas (... m)" },
+                Sign { code: "VI-4d", meaning: "Peringatan Lebar Ruang Bebas (... m)" },
+                Sign { code: "VI-4e", meaning: "Peringatan Lalu Lintas Dua Arah" },
+                Sign { code: "VI-4f", meaning: "Peringatan Pengaturan Lalu Lintas oleh Petugas; Peringatan Pelaksanaan Inspeksi di Jalan; Peringatan Pelaksanaan Survey di Jalan" },
+            ],
+        },
+        Group {
+            name: "Rambu Peringatan Sementara dengan Kata-kata",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 0,
+        },
+        Group {
+            name: "Rambu Keterangan Tambahan tentang Jarak Lokasi Kritis Sementara",
+            table: .PeringatanSementara,
+            family: .Warning,
+            size: 3,
+            signs: [
+                Sign { code: "VI-6a", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 450 m dari Lokasi Rambu" },
+                Sign { code: "VI-6b", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 300 m dari Lokasi Rambu" },
+                Sign { code: "VI-6c", meaning: "Peringatan yang Menerangkan bahwa Lokasi Kritis Berjarak 150 m dari Lokasi Rambu" },
+            ],
+        },
+    ]
+}
+
+pub fn supplements() -> Vec<Supplement> {
+    [
+        Supplement {
+            group: "Papan Tambahan Nilai Tertentu",
+            meaning: "Papan Tambahan yang Menambahkan Penjelasan Nilai Tertentu ke Dalam Arti Rambu",
+        },
+        Supplement {
+            group: "Papan Tambahan Arah Tertentu",
+            meaning: "Papan Tambahan yang Menambahkan Penjelasan Arah Tertentu ke Dalam Arti Rambu",
+        },
+        Supplement {
+            group: "Papan Tambahan Arah dan Nilai Tertentu",
+            meaning: "Papan Tambahan yang Menambahkan Penjelasan Arah dan Nilai Tertentu ke Dalam Arti Rambu",
+        },
+        Supplement {
+            group: "Papan Tambahan Hal Tertentu dengan Kata-kata",
+            meaning: "Papan Tambahan yang Menambahkan Penjelasan Hal-Hal Tertentu dengan Kata-kata",
+        },
+        Supplement {
+            group: "Papan Tambahan Hal Tertentu dengan Kata-kata dan Nilai",
+            meaning: "Papan Tambahan yang Menambahkan Penjelasan Hal-Hal Tertentu dengan Kata-kata dan Nilai",
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Counting and checking
+// ---------------------------------------------------------------------------
+
+pub fn count_table(t: Table) -> u32 {
+    let total: u32 = 0
+    for g in catalogue() {
+        if g.table == t { total += g.signs.len().to_u32() }
+    }
+    total
+}
+
+pub fn count_family(f: law.model.Sign) -> u32 {
+    let total: u32 = 0
+    for g in catalogue() {
+        if g.family == f { total += g.signs.len().to_u32() }
+    }
+    total
+}
+
+pub fn sign_count() -> u32 {
+    let total: u32 = 0
+    for g in catalogue() { total += g.signs.len().to_u32() }
+    total
+}
+
+/// The tables of printed signs: all but the electronic one.
+pub fn conventional_count() -> u32 { sign_count() - count_table(.Elektronik) }
+
+pub fn duty_count() -> u32 {
+    let total: u32 = 0
+    for g in catalogue() {
+        for s in g.signs { total += base.bit(!(s.duty is .NoDuty)) }
+    }
+    total
+}
+
+/// The family a table's signs belong to. The electronic table holds all four.
+pub fn family_of(t: Table) -> Option<law.model.Sign> {
+    match t {
+        .Elektronik | .PapanTambahan => .None
+        .Peringatan | .PeringatanSementara => .Some(.Warning)
+        .Larangan => .Some(.Prohibition)
+        .Perintah => .Some(.Command)
+        .Petunjuk => .Some(.Guidance)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a posted sign requires
+// ---------------------------------------------------------------------------
+
+/// UU 22/2009 Pasal 106 ayat (4) huruf a binds a driver to a command or a
+/// prohibition. A warning names a hazard and a guidance sign gives information;
+/// neither states a duty a moment can break.
+pub fn binds_driver(f: law.model.Sign) -> bool { f is .Prohibition | .Command }
+
+/// The duty a game posts when it places a sign with this code. A code the
+/// catalogue does not hold posts none.
+pub fn posted(code: str) -> law.model.Duty {
+    for g in catalogue() {
+        for s in g.signs {
+            if s.code == code { return s.duty.clone() }
+        }
+    }
+    .NoDuty
+}
+
+// ---------------------------------------------------------------------------
+// Reading a duty
+// ---------------------------------------------------------------------------
+
+pub fn max_speed_limit(d: law.model.Duty) -> u32 {
+    match d {
+        .MaxSpeed(limit) => limit
+        _ => 0
+    }
+}
+
+pub fn min_speed_limit(d: law.model.Duty) -> u32 {
+    match d {
+        .MinSpeed(limit) => limit
+        _ => 0
+    }
+}
+
+/// The same kind of duty, whatever its number or subjects.
+pub fn same_duty_kind(a: law.model.Duty, b: law.model.Duty) -> bool { a.tag() == b.tag() }
+
+// ---------------------------------------------------------------------------
+// The totals the regulation states
+// ---------------------------------------------------------------------------
+
+pub fn table_size(t: Table) -> u32 {
+    match t {
+        .Elektronik => 64
+        .Peringatan => 96
+        .Larangan => 52
+        .Perintah => 25
+        .Petunjuk => 77
+        .PeringatanSementara => 33
+        .PapanTambahan => 0
+    }
+}

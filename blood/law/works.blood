@@ -1,0 +1,35 @@
+// lajur — UU 28/2014: what carries copyright, for how long, and why this
+// repository may store the statutes at all.
+namespace law.works
+
+/// Pasal 42: five kinds of work carry no copyright. A statute is the second.
+@derive(Copy, Eq)
+pub enum Exempt {
+    PublicMeeting
+    Statute
+    StateSpeech
+    CourtRuling
+    Scripture
+}
+
+pub const STATUTE_IS_EXEMPT: bool = true
+
+/// Pasal 58 ayat (2) to (3), 59 ayat (2), 60 ayat (1) to (3): how long protection
+/// lasts, in years. Zero means no limit.
+pub const TERM_AFTER_AUTHOR_DIES: u32 = 70
+pub const TERM_FOR_LEGAL_ENTITY: u32 = 50
+pub const TERM_FOR_APPLIED_ART: u32 = 25
+pub const TERM_FOR_UNKNOWN_AUTHOR: u32 = 50
+pub const TERM_FOR_TRADITIONAL_CULTURE: u32 = 0
+
+/// The longest term is the author's life plus seventy years, so a work is free
+/// at least seventy years after the last author dies.
+pub const LONGEST_TERM: u32 = 70
+
+pub fn count_exempt(xs: [Exempt]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn exempt_count() -> u32 {
+    count_exempt([.PublicMeeting, .Statute, .StateSpeech, .CourtRuling, .Scripture])
+}

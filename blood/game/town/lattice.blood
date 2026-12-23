@@ -1,0 +1,164 @@
+// lajur — the town: The lattice, the signed numbers and the field that bends it.
+// `page/town.blood` names the town's functions for the page.
+namespace game.town.lattice
+
+// ===========================================================================
+// The lattice
+// ===========================================================================
+
+/// Junction count on each axis. Five blocks one way, four the other.
+pub const COLS: u32 = 6
+pub const ROWS: u32 = 5
+
+/// Centre to centre, in centimetres. One RT: the houses that share a gang.
+pub const PITCH_CM: u32 = 14000
+
+/// The first node sits this far from the town's edge, so the outermost bend of
+/// the field and the curve handles beyond it stay inside the canvas, and no
+/// coordinate can wrap below zero.
+pub const MARGIN_CM: u32 = 8000
+
+/// The field moves a node by at most this much, each way.
+pub const AMP_CM: u32 = 4000
+
+/// The field repeats over this many blocks. Longer is a sweep, shorter is a
+/// slalom; six blocks at forty metres is a street that visibly bends once across the
+/// view, at a 370 m radius: an arterial sweep, not a slalom.
+pub const CELLS: u32 = 6
+
+/// The town the game ships.
+pub const SEED_OF_TOWN: u32 = 20261024
+
+/// A collector runs along every second column and row, 280 m apart; the edge is
+/// the ring. Behind the four frontage rows sits the block's own gang, which no
+/// junction indexes: a lane, not a street.
+pub fn major_col(i: u32) -> bool { i & 1 == 0 }
+
+pub fn major_row(j: u32) -> bool { j & 1 == 0 }
+
+/// The river runs between column three and column four, and only the two bridges
+/// cross it. That is the town's one edge, and every bridge approach is a T
+/// junction.
+pub const RIVER_GAP: u32 = 3
+
+pub fn bridge(j: u32) -> bool { j == 1 || j == 3 }
+
+// ===========================================================================
+// Signed whole numbers
+//
+// A difference is stored as a size and a direction. Subtraction wraps, and a true negative lands above
+// two to the thirty-first, which is how `diff` reads it back.
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub struct Signed { size: u32, down: bool }
+
+/// A size and a direction cross to the page as one signed number.
+impl wire.Wire for Signed {
+    @overflow(wrap)
+    fn put(x: Signed, mut w: Vec<u32>) { w.push(if x.down { 0 - x.size } else { x.size }) }
+}
+
+@overflow(wrap)
+pub fn diff(near: u32, far: u32) -> Signed {
+    let raw = far - near
+    let down = raw > 2147483647
+    Signed { size: (if down { 0 - raw } else { raw }) / 100, down }
+}
+
+@overflow(wrap)
+pub fn keep(big: u32, small: u32, down: bool) -> Signed { Signed { size: big - small, down } }
+
+@overflow(wrap)
+pub fn plus(a: Signed, b: Signed) -> Signed {
+    if a.down {
+        if b.down {
+            Signed { size: a.size + b.size, down: true }
+        } else if a.size <= b.size {
+            keep(b.size, a.size, false)
+        } else {
+            keep(a.size, b.size, true)
+        }
+    } else if b.down {
+        if a.size <= b.size { keep(b.size, a.size, true) } else { keep(a.size, b.size, false) }
+    } else {
+        Signed { size: a.size + b.size, down: false }
+    }
+}
+
+// ===========================================================================
+// The field
+//
+// A periodic wave, not a random field. A random field moves whole rows without
+// bending them: its second difference is a fraction of its swing, so a dense
+// lattice comes out straight. A wave that swings across its whole cell bends
+// every row by a known amount, which is what makes the radius provable.
+//
+// Each row starts the wave at a different phase, so the town is a fabric and
+// not a set of parallel waves. The phase drifts one or two blocks a row, far
+// below the fold limit.
+// ===========================================================================
+
+@overflow(wrap)
+pub fn mix(id: u32, tick: u32) -> u32 { (id + 1) * 2654435761 + tick * 40503 }
+
+/// The ease curve: zero slope at both ends, so the wave has no corner where one
+/// cell meets the next.
+@overflow(wrap)
+pub fn ease(frac: u32) -> u32 {
+    let square = frac * frac / 1000
+    let cube = square * frac / 1000
+    3 * square - 2 * cube
+}
+
+/// One wave, 0..1000, full swing once across `cells` blocks: up over the first
+/// half, down over the second. Eased twice, so the curvature is continuous
+/// where two cells meet and the crest is a flat, not a corner. `t` runs in
+/// thousandths of a block, so a row can start its wave between two nodes.
+@overflow(wrap)
+pub fn bump(t: u32) -> u32 {
+    let whole = CELLS * 1000
+    let half = t * 2
+    let rise = half < whole
+    let up = base.div(half * 1000, whole)
+    let down = base.div((whole * 2 - half) * 1000, whole)
+    ease(if rise { up } else { down })
+}
+
+/// How far a row's wave has slid by the time it reaches a column, in thousandths
+/// of a block per row: about an eighth of a block, so the rows drift against
+/// each other without shearing the lattice apart.
+@overflow(wrap)
+pub fn drift(seed: u32) -> u32 { 80 + mix(3, seed) % 80 }
+
+/// How far the field moves a node, in centimetres: zero at 500, the amplitude
+/// at either end of its range.
+@overflow(wrap)
+pub fn travel(v: u32) -> u32 {
+    let down = v < 500
+    (if down { 500 - v } else { v - 500 }) * AMP_CM / 500
+}
+
+@overflow(wrap)
+pub fn place(least: u32, dist: u32, down: bool) -> u32 {
+    if down { least - dist } else { least + dist }
+}
+
+/// One coordinate of a node, in centimetres. `along` asks for the x axis; the
+/// other axis takes a seed far enough away that the two never agree.
+@overflow(wrap)
+pub fn axis(i: u32, j: u32, seed: u32, along: bool) -> u32 {
+    let a = if along { i } else { j }
+    let b = if along { j } else { i }
+    let v = bump(base.rem(b * 1000 + a * drift(seed), CELLS * 1000))
+    let least = MARGIN_CM + a * PITCH_CM
+    place(least, travel(v), v < 500)
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Pt { x: u32, z: u32 }
+
+@overflow(wrap)
+pub fn site(i: u32, j: u32, seed: u32) -> Pt {
+    Pt { x: axis(i, j, seed, true), z: axis(i, j, seed + 977, false) }
+}

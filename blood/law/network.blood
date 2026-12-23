@@ -1,0 +1,134 @@
+// lajur — the road network and the signs on it: PP 79/2013, PM 111/2015,
+// PM 13/2014.
+namespace law.network
+
+// ---------------------------------------------------------------------------
+// PP 79/2013 — functions of a road
+// ---------------------------------------------------------------------------
+
+/// Pasal 10 to 12: the four functions, from the long-distance artery down to the
+/// street serving the houses on it.
+pub fn carries_long_distance(f: law.model.RoadFunction) -> bool { f is .Arteri }
+
+/// Pasal 21: the class of a stretch is published on a sign, not in a map.
+pub const CLASS_IS_SIGNED: bool = true
+
+// Pasal 19: a heavier axle is what separates class I from the rest.
+// ---------------------------------------------------------------------------
+// PM 111/2015 — where a speed limit comes from
+// ---------------------------------------------------------------------------
+
+/// Pasal 3 ayat (5): a limit binds only once a sign says so.
+pub const LIMIT_NEEDS_A_SIGN: bool = true
+
+/// Pasal 7 ayat (1): the four grounds for lowering a limit are closed; nothing
+/// else may be used to post a lower number.
+pub const LEAF_SIZES: u32 = 4
+
+/// Pasal 34 and 35: a sign stands to the left of the traffic it governs, 60 cm
+/// from the outer shoulder, or 30 cm from the median edge.
+pub const SHOULDER_CLEARANCE_CM: u32 = 60
+pub const MEDIAN_CLEARANCE_CM: u32 = 30
+
+/// Pasal 5 ayat (3): every conventional leaf carries the transport logo sticker.
+pub const LEAF_NEEDS_LOGO: bool = true
+
+/// Pasal 21: a route number for a national, provincial or municipal road is a
+/// white hexagon with black digits; the Asian Highway number is a rectangle.
+pub fn route_number_sides(national: bool) -> u32 { if national { 6 } else { 4 } }
+
+/// The five colours a guidance sign may use, by purpose.
+pub fn tourism_base_is_brown() -> law.model.Colour { .Brown }
+
+// ---------------------------------------------------------------------------
+// PM 13/2014 — how high a sign hangs, and how far before a hazard it stands
+// ---------------------------------------------------------------------------
+
+/// Pasal 36 ayat (1): the bottom of the leaf, or of its supplement, sits between
+/// 175 and 265 cm above the highest point of the road.
+pub const SIGN_MIN_HEIGHT_CM: u32 = 175
+pub const SIGN_MAX_HEIGHT_CM: u32 = 265
+
+/// Pasal 36 ayat (3): a curve chevron sits lower, at 120 cm.
+pub const CHEVRON_HEIGHT_CM: u32 = 120
+
+/// Pasal 36 ayat (4): a sign over the road clears 500 cm.
+pub const OVERHEAD_MIN_HEIGHT_CM: u32 = 500
+
+pub fn warning_distance_m(speed: u32) -> u32 {
+    if speed > 100 {
+        180
+    } else if speed > 80 {
+        100
+    } else {
+        // Pasal 39: the faster the design speed, the earlier the warning.
+        if speed > 60 { 80 } else { 50 }
+    }
+}
+
+pub const WARNING_STANDS_BEFORE_THE_HAZARD: bool = true
+
+/// Pasal 42 ayat (3): a parking or stopping ban reaches 30 m from the sign.
+pub const PARKING_BAN_EXTENT_M: u32 = 30
+pub const PROHIBITION_STARTS_AT_THE_BAN: bool = true
+pub const COMMAND_STANDS_AT_THE_ORDER: bool = true
+
+/// Pasal 54 ayat (1): a supplement sits 5 to 10 cm below the leaf.
+pub const SUPPLEMENT_GAP_MIN_CM: u32 = 5
+pub const SUPPLEMENT_GAP_MAX_CM: u32 = 10
+
+/// Pasal 54 ayat (2): the supplement is twice as wide as it is tall.
+pub const SUPPLEMENT_RATIO_WIDE: u32 = 2
+pub const SUPPLEMENT_RATIO_TALL: u32 = 1
+
+/// Pasal 54 ayat (3): five kinds of sign may not carry a supplement.
+pub const SUPPLEMENT_FORBIDDEN_COUNT: u32 = 5
+
+/// Pasal 30 ayat (3): a supplement is white with a black border.
+pub fn supplement_base() -> law.model.Colour { .White }
+
+pub fn supplement_border() -> law.model.Colour { .Black }
+
+/// Pasal 64 ayat (1): one pole carries at most two leaves.
+pub const MAX_LEAVES_PER_POLE: u32 = 2
+pub const SIGN_MAY_NOT_BE_OBSTRUCTED: bool = true
+
+/// Pasal 67 ayat (2): a sign is maintained at least every six months.
+pub const MAINTENANCE_MONTHS: u32 = 6
+
+/// Pasal 68 ayat (2): a sign's technical life is at most five years.
+pub const TECHNICAL_LIFE_YEARS: u32 = 5
+
+/// Pasal 37: the leaf size follows the design speed.
+@derive(Copy, Eq)
+pub enum LeafSize {
+    LeafSmall
+    LeafMedium
+    LeafLarge
+    LeafVeryLarge
+}
+
+pub fn leaf_size_for(speed: u32) -> LeafSize {
+    if speed > 80 {
+        .LeafVeryLarge
+    } else if speed > 60 {
+        .LeafLarge
+    } else if speed > 30 {
+        .LeafMedium
+    } else {
+        .LeafSmall
+    }
+}
+
+pub fn count_functions(xs: [law.model.RoadFunction]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn function_count() -> u32 { count_functions([.Arteri, .Kolektor, .Lokal, .Lingkungan]) }
+
+/// A class I road takes a vehicle a class III road turns away.
+pub fn class_admits_more() -> bool {
+    law.model.class_admits(.ClassIII, 2100, 9000, 3500, 8)
+        && !law.model.class_admits(.ClassIII, 2500, 9000, 3500, 8)
+        && law.model.class_admits(.ClassI, 2500, 18000, 4200, 10)
+}

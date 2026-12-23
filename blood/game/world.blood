@@ -1,0 +1,1792 @@
+// lajur — the world: an endless lattice of main roads, cut into cells.
+//
+// Every cell is a function of (seed, i, j) alone. A cell can be made in any
+// order, far ahead of the driver, and it meets its neighbours exactly, because
+// a road between two cells is computed from the road's own key and never from
+// either cell. The model keeps no state, so that needs no law.
+//
+// Distances are centimetres; a signed one is a U32 read as two's complement.
+// Positions along a curve or across a cell's frame are in 65536ths; rolls of a
+// hash are in 1024ths.
+//
+// What the laws hold, for every seed:
+//   - a crossing of the lattice keeps at least two of its four roads, so a main
+//     road may bend at a crossing but never ends there;
+//   - two collectors that meet a main road from either side either meet it at
+//     one crossing or stand at least a fifth of the road apart;
+//   - a lokal street is a residential road and a main road an urban one, with
+//     the limits PM 111/2015 Pasal 3 ayat (4) sets;
+//   - streets across a lane leave two rows of lots between them, and branches
+//     leave a street at least the lokal floor apart, at every density.
+//
+// Every one of these turns on a decision that takes a handful of values (a
+// drop, a mouth position, a road class, a level of density), so the laws walk
+// every value the hash can pick, and no seed can break them. How a tree of
+// streets wanders is geometry and is not a law: the lab's plan check counts
+// its crossings instead.
+namespace game.world
+
+// ===========================================================================
+// Sizes
+// ===========================================================================
+
+/// Centre to centre of the lattice of main roads.
+pub const PITCH_CM: u32 = 65000
+
+/// How far a crossing may move from its place on the lattice, each way.
+pub const JITTER_CM: u32 = 21000
+
+/// The closest two junctions may stand on a main road, and the spacing of the
+/// slots a lokal street may meet it at.
+pub const GAP_CM: u32 = 10000
+pub const SLOT_CM: u32 = 13000
+
+/// Half the river's width.
+pub const RIVER_HALF_CM: u32 = 1400
+
+/// The value noise behind density repeats over cells this wide.
+pub const DENSITY_CM: u32 = 150000
+
+// ===========================================================================
+// Signed centimetres
+// ===========================================================================
+
+pub const HALF_TURN: u32 = 2147483648
+
+pub fn is_neg(x: u32) -> bool { x >= HALF_TURN }
+
+@overflow(wrap)
+pub fn sabs(x: u32) -> u32 { if is_neg(x) { 0 - x } else { x } }
+
+@overflow(wrap)
+pub fn signed(down: bool, x: u32) -> u32 { if down { 0 - x } else { x } }
+
+/// Division toward zero.
+pub fn sdiv(x: u32, d: u32) -> u32 { signed(is_neg(x), base.div(sabs(x), d)) }
+
+/// Division toward minus infinity: the cell a coordinate falls in.
+@overflow(wrap)
+pub fn sfloor(x: u32, d: u32) -> u32 {
+    if is_neg(x) { 0 - base.div(sabs(x) + (d - 1), d) } else { base.div(x, d) }
+}
+
+@overflow(wrap)
+pub fn smod3(x: u32) -> u32 { if is_neg(x) { (3 - sabs(x) % 3) % 3 } else { x % 3 } }
+
+/// a * t / 65536 for a below 2^22, without passing 2^32 on the way.
+@overflow(wrap)
+pub fn mul16(a: u32, t: u32) -> u32 { (a * (t >> 10) >> 6) + (a * (t & 1023) >> 16) }
+
+@overflow(wrap)
+pub fn lerp(a: u32, b: u32, t: u32) -> u32 {
+    let d = b - a
+    a + signed(is_neg(d), mul16(sabs(d), t))
+}
+
+// ===========================================================================
+// The hash
+//
+// The same mix the lab's TypeScript uses, folded over its arguments from the
+// seed. A roll is its top ten bits, a number of 1024ths.
+// ===========================================================================
+
+@overflow(wrap)
+pub fn mix(a: u32, b: u32) -> u32 {
+    let h0 = (a ^ b * 2654435761) * 2246822507
+    let h1 = h0 ^ h0 >> 13
+    let h2 = h1 * 3266489909
+    h2 ^ h2 >> 16
+}
+
+pub fn hash2(s: u32, a: u32, b: u32) -> u32 { mix(mix(s, a), b) }
+
+pub fn hash3(s: u32, a: u32, b: u32, c: u32) -> u32 { mix(hash2(s, a, b), c) }
+
+pub fn hash4(s: u32, a: u32, b: u32, c: u32, d: u32) -> u32 { mix(hash3(s, a, b, c), d) }
+
+pub fn hash5(s: u32, a: u32, b: u32, c: u32, d: u32, e: u32) -> u32 { mix(hash4(s, a, b, c, d), e) }
+
+pub fn roll(h: u32) -> u32 { h >> 22 }
+
+// ===========================================================================
+// Points
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Pt { x: u32, z: u32 }
+
+@overflow(wrap)
+pub fn pt_add(p: Pt, q: Pt) -> Pt { Pt { x: p.x + q.x, z: p.z + q.z } }
+
+@overflow(wrap)
+pub fn pt_sub(p: Pt, q: Pt) -> Pt { Pt { x: p.x - q.x, z: p.z - q.z } }
+
+pub fn pt_div(p: Pt, d: u32) -> Pt { Pt { x: sdiv(p.x, d), z: sdiv(p.z, d) } }
+
+pub fn pt_lerp(p: Pt, q: Pt, t: u32) -> Pt { Pt { x: lerp(p.x, q.x, t), z: lerp(p.z, q.z, t) } }
+
+/// The distance between two points, to four centimetres, for points up to
+/// 1.8 km apart.
+@overflow(wrap)
+pub fn dist(p: Pt, q: Pt) -> u32 {
+    let dx = sabs(q.x - p.x) >> 2
+    let dz = sabs(q.z - p.z) >> 2
+    let n = dx * dx + dz * dz
+    base.sqrt(n) * 4
+}
+
+// ===========================================================================
+// Layer 1: the lattice
+// ===========================================================================
+
+/// Where crossing (i, j) stands. Indices wrap like the coordinates, so the
+/// world runs on past zero in every direction.
+@overflow(wrap)
+pub fn jit(h: u32) -> u32 { ((h >> 16) * (JITTER_CM * 2) >> 16) - JITTER_CM }
+
+@overflow(wrap)
+pub fn node(seed: u32, i: u32, j: u32) -> Pt {
+    Pt { x: i * PITCH_CM + jit(hash3(seed, 1, i, j)), z: j * PITCH_CM + jit(hash3(seed, 2, i, j)) }
+}
+
+/// A crossing may drop one of its four roads. Only a crossing with both
+/// indices even may, and no two such crossings are neighbours, so each road has
+/// one crossing that can drop it.
+@derive(Copy, Eq)
+pub enum Drop {
+    Keep
+    DropEast
+    DropWest
+    DropNorth
+    DropSouth
+}
+
+pub fn drop_at(seed: u32, i: u32, j: u32) -> Drop {
+    if i % 2 == 0 && j % 2 == 0 {
+        let r = roll(hash3(seed, 3, i, j))
+        if r < 92 {
+            .DropEast
+        } else if r < 184 {
+            .DropWest
+        } else if r < 276 {
+            .DropNorth
+        } else if r < 369 {
+            .DropSouth
+        } else {
+            .Keep
+        }
+    } else {
+        .Keep
+    }
+}
+
+/// Whether the road from one crossing to the next, east or south of it, is
+/// dropped by either end.
+pub fn cut_between(near: Drop, far: Drop, east: bool) -> bool {
+    if east {
+        near is .DropEast || far is .DropWest
+    } else {
+        near is .DropSouth || far is .DropNorth
+    }
+}
+
+/// The road from (i, j) east to (i + 1, j), or south to (i, j + 1).
+@overflow(wrap)
+pub fn has_road(seed: u32, i: u32, j: u32, east: bool) -> bool {
+    !cut_between(
+        drop_at(seed, i, j),
+        drop_at(seed, if east { i + 1 } else { i }, if east { j } else { j + 1 }),
+        east,
+    )
+}
+
+@derive(Copy, Eq)
+pub enum Class {
+    Arterial
+    Collector
+    Lokal
+}
+
+/// Every third line of the lattice is an arterial; the rest are collectors.
+pub fn road_class(i: u32, j: u32, east: bool) -> Class {
+    if smod3(if east { j } else { i }) == 0 { .Arterial } else { .Collector }
+}
+
+pub fn class_code(c: Class) -> u32 {
+    match c {
+        .Arterial => 1
+        .Collector => 2
+        .Lokal => 3
+    }
+}
+
+pub fn road_code(i: u32, j: u32, east: bool) -> u32 { class_code(road_class(i, j, east)) }
+
+/// A main road carries the urban limit and a lokal street the residential one.
+pub fn zone_of(c: Class) -> law.model.Zone {
+    match c {
+        .Arterial | .Collector => .Urban
+        .Lokal => .Residential
+    }
+}
+
+pub fn limit_of(c: Class) -> u32 { law.model.speed_limit(zone_of(c)) }
+
+// ===========================================================================
+// Curves: each road a Catmull-Rom segment through the lattice
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub struct Curve { p1: Pt, b: Pt, c: Pt, p2: Pt }
+
+@overflow(wrap)
+pub fn curve_of(seed: u32, i: u32, j: u32, east: bool) -> Curve {
+    let di: u32 = if east { 1 } else { 0 }
+    let dj: u32 = if east { 0 } else { 1 }
+    let p0 = node(seed, i - di, j - dj)
+    let p1 = node(seed, i, j)
+    let p2 = node(seed, i + di, j + dj)
+    let p3 = node(seed, i + di * 2, j + dj * 2)
+    Curve {
+        p1,
+        b: pt_add(p1, pt_div(pt_sub(p2, p0), 6)),
+        c: pt_sub(p2, pt_div(pt_sub(p3, p1), 6)),
+        p2,
+    }
+}
+
+/// A point along a curve, t in 65536ths, by de Casteljau, so every product
+/// stays a difference of nearby points.
+pub fn curve_at(k: Curve, t: u32) -> Pt {
+    let ab = pt_lerp(k.p1, k.b, t)
+    let bc = pt_lerp(k.b, k.c, t)
+    let ce = pt_lerp(k.c, k.p2, t)
+    pt_lerp(pt_lerp(ab, bc, t), pt_lerp(bc, ce, t), t)
+}
+
+pub fn curve_point(seed: u32, i: u32, j: u32, east: bool, t: u32) -> Pt {
+    curve_at(curve_of(seed, i, j, east), t)
+}
+
+/// Centimetres along a curve to parameter t, by 32 chords, the one across t cut
+/// short there. Both cells beside a road measure it alike.
+@overflow(wrap)
+pub fn curve_to(k: Curve, t: u32) -> u32 {
+    let total: u32 = 0
+    let prev = curve_at(k, 0)
+    for step: u32 in 1..=32 {
+        let next = curve_at(k, std.num.min(step * 2048, t))
+        total += dist(prev, next)
+        prev = next
+    }
+    total
+}
+
+pub fn road_length(seed: u32, i: u32, j: u32, east: bool) -> u32 {
+    curve_to(curve_of(seed, i, j, east), 65536)
+}
+
+// ===========================================================================
+// Layer 2: a cell's frame, a Coons patch of its four roads
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub struct Frame { a: Pt, s: Curve, n: Curve, w: Curve, e: Curve, mu: u32, mv: u32 }
+
+pub fn corner(k: Curve, last: bool) -> Pt { if last { k.p2 } else { k.p1 } }
+
+@overflow(wrap)
+pub fn frame_of(seed: u32, i: u32, j: u32) -> Frame {
+    let s = curve_of(seed, i, j, true)
+    let n = curve_of(seed, i, j + 1, true)
+    let w = curve_of(seed, i, j, false)
+    let e = curve_of(seed, i + 1, j, false)
+    let a = corner(s, false)
+    let b = corner(s, true)
+    let c = corner(n, true)
+    let d = corner(n, false)
+    // Metres a unit of u and of v spans, from the chords, in centimetres.
+    Frame { a, s, n, w, e, mu: dist(a, b) + dist(d, c) >> 1, mv: dist(a, d) + dist(b, c) >> 1 }
+}
+
+/// The point at (u, v), both in 65536ths, all of it measured from the frame's
+/// first corner so no product runs past 2^31.
+pub fn frame_at(f: Frame, u: u32, v: u32) -> Pt {
+    let sa = pt_sub(curve_at(f.s, u), f.a)
+    let na = pt_sub(curve_at(f.n, u), f.a)
+    let wa = pt_sub(curve_at(f.w, v), f.a)
+    let ea = pt_sub(curve_at(f.e, v), f.a)
+    let o = Pt { x: 0, z: 0 }
+    let ba = pt_sub(corner(f.s, true), f.a)
+    let ca = pt_sub(corner(f.n, true), f.a)
+    let da = pt_sub(corner(f.n, false), f.a)
+    let bil = pt_lerp(pt_lerp(o, ba, u), pt_lerp(da, ca, u), v)
+    pt_add(f.a, pt_sub(pt_add(pt_lerp(sa, na, v), pt_lerp(wa, ea, u)), bil))
+}
+
+/// A point on the line across the frame at a fixed u (or v).
+pub fn frame_on(f: Frame, fixed_u: bool, at: u32, t: u32) -> Pt {
+    if fixed_u { frame_at(f, at, t) } else { frame_at(f, t, at) }
+}
+
+/// Centimetres along the same line to t, measured the way a road is.
+@overflow(wrap)
+pub fn frame_to(f: Frame, fixed_u: bool, at: u32, t: u32) -> u32 {
+    let total: u32 = 0
+    let prev = frame_on(f, fixed_u, at, 0)
+    for step: u32 in 1..=32 {
+        let next = frame_on(f, fixed_u, at, std.num.min(step * 2048, t))
+        total += dist(prev, next)
+        prev = next
+    }
+    total
+}
+
+// ===========================================================================
+// Density: value noise over the world, in 1024ths
+// ===========================================================================
+
+@overflow(wrap)
+pub fn smooth(t: u32) -> u32 { t * t * (3072 - t * 2) >> 20 }
+
+@overflow(wrap)
+pub fn lerp10(a: u32, b: u32, t: u32) -> u32 { a + sdiv((b - a) * t, 1024) }
+
+pub fn corner_density(seed: u32, i: u32, j: u32) -> u32 { roll(hash3(seed, 77, i, j)) }
+
+@overflow(wrap)
+pub fn density(seed: u32, x: u32, z: u32) -> u32 {
+    let i = sfloor(x, DENSITY_CM)
+    let j = sfloor(z, DENSITY_CM)
+    let u = smooth((x - i * DENSITY_CM) * 128 / 18750)
+    let v = smooth((z - j * DENSITY_CM) * 128 / 18750)
+    let i1 = i + 1
+    let j1 = j + 1
+    lerp10(
+        lerp10(corner_density(seed, i, j), corner_density(seed, i1, j), u),
+        lerp10(corner_density(seed, i, j1), corner_density(seed, i1, j1), u),
+        v,
+    )
+}
+
+// ===========================================================================
+// Rivers: along every fourth row of cells, mid-cell
+// ===========================================================================
+
+pub fn river_row(j: u32) -> bool { j & 3 == 2 }
+
+/// Where the water runs across the cell, as v in 65536ths, for u in 65536ths.
+/// The wiggle is a function of the global column, so it meets itself.
+@overflow(wrap)
+pub fn river_v(seed: u32, i: u32, j: u32, u: u32) -> u32 {
+    let l = lerp10(roll(hash3(seed, 5, i, j)), roll(hash3(seed, 5, i + 1, j)), smooth(u >> 6))
+    32768 + sdiv(9175 * (l * 2 - 1024), 1024)
+}
+
+// ===========================================================================
+// Collectors across a cell
+//
+// A collector meets a main road at a mouth. The mouth's place comes from the
+// road alone: one of eight places per column (or row), so a collector meets
+// the roads at both its ends at the same u and carries on into the next cell.
+// The cell across the road uses the same place, a crossing, or the mirror of
+// it, a stagger.
+// ===========================================================================
+
+/// The eight places a mouth can take, in 1024ths of the road.
+@overflow(wrap)
+pub fn mouth_at(k: u32) -> u32 { 338 + k * 10 }
+
+pub const MOUTHS: u32 = 8
+
+/// Side 0 is the cell south (or west) of the road, side 1 north (or east).
+@overflow(wrap)
+pub fn side_mouth(seed: u32, i: u32, j: u32, east: bool, side: u32) -> u32 {
+    let f = mouth_at(hash3(seed, 6, if east { i } else { 0 }, if east { 0 } else { j }) >> 29)
+    let aligned = roll(hash4(seed, 7, i, j, if east { 0 } else { 1 })) < 614
+    (if side == 0 || aligned { f } else { 1024 - f }) * 64
+}
+
+@derive(Copy, Eq)
+pub struct Cuts { uc: u32, vc: u32 }
+
+/// 0 is no cut: a cut always sits well inside the cell.
+@overflow(wrap)
+pub fn cut_u(seed: u32, i: u32, j: u32, want: u32) -> u32 {
+    let a = side_mouth(seed, i, j, true, 1)
+    let ok = roll(hash3(seed, 8, i, j)) < want
+        && has_road(seed, i, j, true)
+        && has_road(seed, i, j + 1, true)
+        && a == side_mouth(seed, i, j + 1, true, 0)
+    if ok { a } else { 0 }
+}
+
+@overflow(wrap)
+pub fn cell_cuts(seed: u32, i: u32, j: u32) -> Cuts {
+    let h = PITCH_CM >> 1
+    let want = 358 + (density(seed, i * PITCH_CM + h, j * PITCH_CM + h) >> 1)
+    let a = side_mouth(seed, i, j, false, 1)
+    let ok = !river_row(j)
+        && roll(hash3(seed, 9, i, j)) < want * 717 / 1024
+        && has_road(seed, i, j, false)
+        && has_road(seed, i + 1, j, false)
+        && a == side_mouth(seed, i + 1, j, false, 0)
+    Cuts { uc: cut_u(seed, i, j, want), vc: if ok { a } else { 0 } }
+}
+
+// ===========================================================================
+// Entrance slots
+//
+// Where a lokal street may meet a main road or a collector: every 130 m from a
+// point the road's key picks, kept 100 m from the road's ends and from the
+// junctions already on it. Both sides of the road compute the same list, so a
+// street from one side either lines up with one from the other or is a slot
+// apart. Positions are in 65536ths of the road; `avoid` may be past 65536 to
+// avoid nothing.
+// ===========================================================================
+
+@overflow(wrap)
+pub fn clear_of(m: u32, len: u32, a: u32) -> bool {
+    let at = mul16(len, std.num.min(a, 65536))
+    a > 65536 || sabs(at - m) >= GAP_CM
+}
+
+/// The places along a road, one every 60 m or so from `first`, that keep clear
+/// of the collectors' mouths on it.
+@overflow(wrap)
+pub fn slots_along(first: u32, len: u32, a0: u32, a1: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for n: u32 in 0..16 {
+        let m = first + n * SLOT_CM
+        if m + GAP_CM < len && clear_of(m, len, a0) && clear_of(m, len, a1) {
+            out.push(base.div(m * 4096, len) * 16)
+        }
+    }
+    out
+}
+
+// ===========================================================================
+// Layer 3: what a block becomes
+//
+// From the block's density and its own roll, both in 1024ths. Sawah gives way
+// to kebun and kampung as the town thickens; a ring is a civic court.
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire)
+pub enum Land {
+    Sawah
+    Kebun
+    Tree
+    Comb
+    Grid
+    Ring
+    Shops
+}
+
+pub fn land_of(d: u32, r: u32) -> Land {
+    if d < 154 {
+        if r < 768 { .Sawah } else { .Kebun }
+    } else if d < 410 {
+        if r < 461 {
+            .Tree
+        } else if r < 635 {
+            .Kebun
+        } else if r < 737 {
+            .Ring
+        } else {
+            .Sawah
+        }
+    } else if d < 635 {
+        if r < 512 { .Tree } else if r < 799 { .Comb } else { .Ring }
+    } else if r < 358 {
+        .Grid
+    } else if r < 666 {
+        .Tree
+    } else if r < 840 {
+        .Comb
+    } else {
+        .Ring
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Civic {
+    Alun
+    Pasar
+    Sekolah
+    Gudang
+}
+
+/// A ring's court: a pasar, an alun-alun or a sekolah in town, and a gudang yard
+/// in place of the pasar out in the fields.
+pub fn court(d: u32, r: u32) -> Civic {
+    if d > 614 {
+        if r < 410 { .Pasar } else if r < 768 { .Alun } else { .Sekolah }
+    } else if r < 307 {
+        .Alun
+    } else if r < 717 {
+        .Sekolah
+    } else {
+        .Gudang
+    }
+}
+
+// ===========================================================================
+// For the laws
+// ===========================================================================
+
+/// How many of a crossing's four roads stay, given what it and each neighbour
+/// drop.
+pub fn count(b: bool) -> u32 { if b { 1 } else { 0 } }
+
+/// Every drop a crossing may make: all five where drops_here allows, else none.
+pub fn options(here: bool) -> Vec<Drop> {
+    if here { [.Keep, .DropEast, .DropWest, .DropNorth, .DropSouth] } else { [.Keep] }
+}
+
+@overflow(wrap)
+pub fn keeps_s(ss: [Drop], own: Drop, w: Drop, e: Drop, n: Drop) -> bool {
+    for s in ss {
+        if count(!cut_between(own, e, true))
+                + count(!cut_between(w, own, true))
+                + count(!cut_between(own, s, false))
+                + count(!cut_between(n, own, false))
+            < 2 { return false }
+    }
+    true
+}
+
+pub fn keeps_n(ns: [Drop], ss: [Drop], own: Drop, w: Drop, e: Drop) -> bool {
+    for n in ns {
+        if !keeps_s(ss, own, w, e, n) { return false }
+    }
+    true
+}
+
+pub fn keeps_e(es: [Drop], ns: [Drop], ss: [Drop], own: Drop, w: Drop) -> bool {
+    for e in es {
+        if !keeps_n(ns, ss, own, w, e) { return false }
+    }
+    true
+}
+
+pub fn keeps_w(ws: [Drop], es: [Drop], ns: [Drop], ss: [Drop], own: Drop) -> bool {
+    for w in ws {
+        if !keeps_e(es, ns, ss, own, w) { return false }
+    }
+    true
+}
+
+pub fn keeps_own(owns: [Drop], ws: [Drop], es: [Drop], ns: [Drop], ss: [Drop]) -> bool {
+    for own in owns {
+        if !keeps_w(ws, es, ns, ss, own) { return false }
+    }
+    true
+}
+
+/// A crossing whose indices have the given parities, against every drop it and
+/// its four neighbours may make. A neighbour east or west flips the parity of
+/// i, one north or south the parity of j.
+pub fn crossing_keeps_two(ie: bool, je: bool) -> bool {
+    let side = options(!ie && je)
+    let ends = options(ie && !je)
+    keeps_own(options(ie && je), side, side, ends, ends)
+}
+
+pub fn every_crossing_keeps_two() -> bool {
+    crossing_keeps_two(true, true)
+        && crossing_keeps_two(true, false)
+        && crossing_keeps_two(false, true)
+        && crossing_keeps_two(false, false)
+}
+
+/// The narrowest stagger a mouth place leaves against its mirror, in 1024ths of
+/// the road; none if it is past half.
+@overflow(wrap)
+pub fn narrowest_stagger() -> u32 {
+    let least: u32 = 1024
+    for k in 0..MOUTHS {
+        let at = mouth_at(k) * 2
+        least = std.num.min(least, if at < 1024 { 1024 - at } else { 0 })
+    }
+    least
+}
+
+// ===========================================================================
+// Layer 3: the streets inside a block
+//
+// Everything here works in the block's own metric frame: x = u * mu and
+// z = v * mv, in centimetres from the frame's first corner. The lab maps a
+// point back with the frame, so a street straight here bends with the frame.
+// Headings are in 65536ths of a turn; sines and cosines in 16384ths.
+// ===========================================================================
+
+/// Signed comparisons and bounds, on U32 read as two's complement.
+pub fn slt(a: u32, b: u32) -> bool { a ^ HALF_TURN < b ^ HALF_TURN }
+
+pub fn smin(a: u32, b: u32) -> u32 { if slt(a, b) { a } else { b } }
+
+pub fn smax(a: u32, b: u32) -> u32 { if slt(a, b) { b } else { a } }
+
+pub fn clamp(x: u32, lo: u32, hi: u32) -> u32 { smin(smax(x, lo), hi) }
+
+/// Bhaskara's sine, good to a fifth of a degree.
+@overflow(wrap)
+pub fn sin14(a: u32) -> u32 {
+    let h = a & 65535
+    let x = (h & 32767) >> 4
+    let p = x * (2048 - x)
+    signed(h >= 32768, base.div(p * 256, 20971520 - p * 4 >> 10))
+}
+
+@overflow(wrap)
+pub fn cos14(a: u32) -> u32 { sin14(a + 16384) }
+
+/// The heading from the origin to (dx, dz), to a quarter of a degree.
+@overflow(wrap)
+pub fn atan2(dz: u32, dx: u32) -> u32 {
+    let ax = sabs(dx)
+    let az = sabs(dz)
+    let mx = std.num.max(std.num.max(ax, az), 1)
+    let t = base.div(std.num.min(ax, az) * 4096, mx) * 16
+    let r0 = (t >> 3) + mul16(2847, mul16(t, 65536 - t))
+    let r1 = if az > ax { 16384 - r0 } else { r0 }
+    let r2 = if is_neg(dx) { 32768 - r1 } else { r1 }
+    (if is_neg(dz) { 65536 - r2 } else { r2 }) & 65535
+}
+
+/// How far heading a turns past heading b, signed, within half a turn.
+@overflow(wrap)
+pub fn turn_from(a: u32, b: u32) -> u32 { (a - b + 32768 & 65535) - 32768 }
+
+/// A roll in 65536ths: the n-th of a stream the key picks.
+pub fn draw(key: u32, n: u32) -> u32 { mix(key, n) >> 16 }
+
+/// lo + (hi - lo) * r for a roll r in 65536ths.
+@overflow(wrap)
+pub fn between(lo: u32, hi: u32, r: u32) -> u32 { lo + mul16(hi - lo, r) }
+
+pub fn hash6(s: u32, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> u32 {
+    mix(hash5(s, a, b, c, d, e), f)
+}
+
+/// Whether two points stand closer than r, for r below 2^15.
+@overflow(wrap)
+pub fn within(p: Pt, q: Pt, r: u32) -> bool {
+    let dx = sabs(q.x - p.x)
+    let dz = sabs(q.z - p.z)
+    dx < r
+        && dz < r
+        && std.num.min(dx, r) * std.num.min(dx, r) + std.num.min(dz, r) * std.num.min(dz, r)
+            < r * r
+}
+
+// ---- What a block holds and hands back ------------------------------------
+
+/// A road along one side of a block: its key, its length, the junctions
+/// already on it, and the stretch of it the block owns, in 65536ths.
+@derive(Copy, Eq)
+pub struct Edge {
+    road: bool,
+    k0: u32,
+    k1: u32,
+    k2: u32,
+    len: u32,
+    a0: u32,
+    a1: u32,
+    t0: u32,
+    t1: u32,
+}
+
+/// A rectangle of the block's metric frame, centimetres.
+@derive(Copy, Eq)
+pub struct Box { x0: u32, x1: u32, z0: u32, z1: u32 }
+
+/// An entrance: the side it is on (0 S, 1 N, 2 W, 3 E), where along the road
+/// (65536ths) and along the frame (cm), and the rolls that rank it.
+@derive(Copy, Eq)
+pub struct Slot { side: u32, t: u32, at: u32, usage: u32, shared: u32, own: u32 }
+
+@derive(Copy, Eq)
+pub struct Mouth { side: u32, t: u32 }
+
+/// A street: 0 a tree street, 1 a ring lane, 2 a mouth, 3 a cross street.
+@derive(Eq)
+pub struct Street { tag: u32, bulb: bool, pts: Vec<Pt> }
+
+@derive(Copy, Eq)
+pub struct Placed { p: Pt, id: u32 }
+
+@overflow(wrap)
+pub fn box_w(b: Box) -> u32 { b.x1 - b.x0 }
+
+@overflow(wrap)
+pub fn box_h(b: Box) -> u32 { b.z1 - b.z0 }
+
+/// Whether a box is at least `least` across both ways.
+pub fn roomy(b: Box, least: u32) -> bool { !slt(box_w(b), least) && !slt(box_h(b), least) }
+
+pub fn slot_le(a: Slot, b: Slot) -> bool { a.usage <= b.usage }
+
+/// S and N run along u, W and E along v.
+pub fn along_u(side: u32) -> bool { side < 2 }
+
+// ---- Entrances --------------------------------------------------------------
+
+/// Whether a box reaches the side of the block's inner rectangle.
+pub fn touches(side: u32, bx: Box, inner: Box) -> bool {
+    match side {
+        0 => bx.z0 == inner.z0
+        1 => bx.z1 == inner.z1
+        2 => bx.x0 == inner.x0
+        _ => bx.x1 == inner.x1
+    }
+}
+
+/// The lokal floor: no entrance nearer than 20 m to a corner of the box.
+pub const LOK_FLOOR_CM: u32 = 2000
+
+@overflow(wrap)
+pub fn keep_slots(
+    ts: [u32],
+    seed: u32,
+    side: u32,
+    k0: u32,
+    k1: u32,
+    k2: u32,
+    t0: u32,
+    t1: u32,
+    m: u32,
+    lo: u32,
+    hi: u32,
+) -> Vec<Slot> {
+    let out: Vec<Slot> = []
+    for t in ts {
+        let at = mul16(m, t)
+        let ok = t >= t0 && t <= t1 && !slt(at, lo + LOK_FLOOR_CM) && !slt(hi - LOK_FLOOR_CM, at)
+        let shared = hash5(seed, 13, k0, k1, k2, t) >> 16
+        let own = hash6(seed, 12, k0, k1, k2, t, if side % 2 == 0 { 1 } else { 0 }) >> 16
+        if ok { out.push(Slot { side, t, at, usage: std.num.min(shared, own), shared, own }) }
+    }
+    out
+}
+
+@overflow(wrap)
+pub fn side_slots(
+    seed: u32,
+    side: u32,
+    e: Edge,
+    bx: Box,
+    inner: Box,
+    mu: u32,
+    mv: u32,
+) -> Vec<Slot> {
+    if e.road && touches(side, bx, inner) {
+        let u = along_u(side)
+        let off = (hash4(seed, 10, e.k0, e.k1, e.k2) >> 16) * SLOT_CM >> 16
+        keep_slots(
+            slots_along(GAP_CM + off, e.len, e.a0, e.a1),
+            seed,
+            side,
+            e.k0,
+            e.k1,
+            e.k2,
+            e.t0,
+            e.t1,
+            if u { mu } else { mv },
+            if u { bx.x0 } else { bx.z0 },
+            if u { bx.x1 } else { bx.z1 },
+        )
+    } else {
+        []
+    }
+}
+
+/// The entrances into a box of the block: slots on each road side it reaches,
+/// most wanted first.
+pub fn entrances(
+    seed: u32,
+    es: Edge,
+    en: Edge,
+    ew: Edge,
+    ee: Edge,
+    bx: Box,
+    inner: Box,
+    mu: u32,
+    mv: u32,
+) -> Vec<Slot> {
+    let xs = side_slots(seed, 0, es, bx, inner, mu, mv)
+    xs.append_move(side_slots(seed, 1, en, bx, inner, mu, mv))
+    xs.append_move(side_slots(seed, 2, ew, bx, inner, mu, mv))
+    xs.append_move(side_slots(seed, 3, ee, bx, inner, mu, mv))
+    xs.sort_by { a, b => if !slot_le(a, b) { .Greater } else if slot_le(b, a) { .Equal } else { .Less } }
+    xs
+}
+
+/// A slot both sides of the road like becomes a crossing of it: the most wanted
+/// entrance, and every other one with a low shared or own roll.
+pub fn liked(s: Slot) -> bool { s.shared < 19661 || s.own < 14418 }
+
+/// The first entrance, and every other a street would like.
+pub fn pick_used(xs: [Slot]) -> Vec<Slot> {
+    let out: Vec<Slot> = []
+    for s in xs {
+        if out.is_empty() || liked(s) { out.push(s) }
+    }
+    out
+}
+
+// ---- A tree of streets ----------------------------------------------------
+//
+// A trunk from each entrance, and branches that leave it at an angle, wander,
+// and branch again. Growth stops where a street would come within two lot
+// depths (26 m) of another, or leave the box. A tip that stops near another
+// street links to it, a T, when the link is short and clear; otherwise it
+// ends in a turning circle. The first trunk runs through to an entrance on
+// another road when it can, so the tree is also a way through the block.
+//
+// Each branch is grown in full, with its own branches, before the next leaves
+// the same street.
+
+pub const CLEAR_CM: u32 = 2600
+pub const STEP_CM: u32 = 600
+pub const NONE_ID: u32 = 4294967295
+
+@derive(Copy, Eq)
+pub struct Entry { start: Pt, end: Pt, h: u32 }
+
+/// Where an entrance's street leaves the block's edge, where it reaches the
+/// box, and which way it faces inward.
+pub fn entry(outer: Box, bx: Box, s: Slot) -> Entry {
+    match s.side {
+        0 => Entry {
+            start: Pt { x: s.at, z: outer.z0 },
+            end: Pt { x: s.at, z: bx.z0 },
+            h: 16384,
+        }
+        1 => Entry {
+            start: Pt { x: s.at, z: outer.z1 },
+            end: Pt { x: s.at, z: bx.z1 },
+            h: 49152,
+        }
+        2 => Entry {
+            start: Pt { x: outer.x0, z: s.at },
+            end: Pt { x: bx.x0, z: s.at },
+            h: 0,
+        }
+        _ => Entry {
+            start: Pt { x: outer.x1, z: s.at },
+            end: Pt { x: bx.x1, z: s.at },
+            h: 32768,
+        }
+    }
+}
+
+pub fn has_mouth(ms: [Mouth], side: u32, t: u32) -> bool {
+    for m in ms {
+        if m.side == side && m.t == t { return true }
+    }
+    false
+}
+
+/// A junction keeps 24 m from every other one.
+pub fn room_at(js: [Pt], p: Pt) -> bool {
+    for q in js {
+        if within(p, q, 2400) { return false }
+    }
+    true
+}
+
+/// Whether a street point would come within 26 m of a street already placed,
+/// leaving out the stretch of the parent it grew from.
+pub fn hit(qs: [Placed], p: Pt, parent: u32, from: Pt) -> bool {
+    for q in qs {
+        let own = q.id == parent && within(q.p, from, 3900)
+        if !own && within(p, q.p, CLEAR_CM) { return true }
+    }
+    false
+}
+
+/// The placed point nearest the tip, within 80 m and not on the parent.
+pub fn nearest(qs: [Placed], tip: Pt, parent: u32) -> Option<Placed> {
+    let best: Option<Placed> = .None
+    let far: u32 = 8000
+    for q in qs {
+        let d = dist(tip, q.p)
+        if q.id != parent && within(tip, q.p, 8000) && (best is .None || d <= far) {
+            best = .Some(q)
+            far = d
+        }
+    }
+    best
+}
+
+/// Whether a link from the tip to the midpoint would pass near another street.
+pub fn crossing(qs: [Placed], mid: Pt, r: u32, skip: u32) -> bool {
+    for q in qs {
+        if q.id != skip && within(q.p, mid, r) { return true }
+    }
+    false
+}
+
+// ---- One street -------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub enum Step {
+    Go { x: u32, z: u32, h: u32, turn: u32 }
+    Stop { through: bool, edge: bool }
+}
+
+/// The next step of a street at (x, z) heading h, having run s. It wanders a
+/// few degrees a step; with a target it steers for it, harder as it nears.
+@overflow(wrap)
+pub fn step_of(
+    bx: Box,
+    placed: [Placed],
+    parent: u32,
+    from: Pt,
+    aim: bool,
+    tg: Pt,
+    x: u32,
+    z: u32,
+    h: u32,
+    turn: u32,
+    s: u32,
+    r: u32,
+) -> Step {
+    let turn1 = sdiv(turn * 4, 5) + sdiv((r - 32768) * 730, 65536)
+    let h1 = h + turn1
+    let here = Pt { x, z }
+    let arrived = aim && within(here, tg, 900)
+    let want = turn_from(atan2(tg.z - z, tg.x - x), h1)
+    let gain: u32 = if s > 4000 { 35 } else { 10 }
+    let h2 = if aim { h1 + clamp(sdiv(want * gain, 100), 0 - 1252, 1252) } else { h1 }
+    let nx = x + sdiv(cos14(h2) * STEP_CM, 16384)
+    let nz = z + sdiv(sin14(h2) * STEP_CM, 16384)
+    let out = !(slt(bx.x0, nx) && slt(nx, bx.x1) && slt(bx.z0, nz) && slt(nz, bx.z1))
+        && s > CLEAR_CM
+    if arrived {
+        .Stop { through: true, edge: false }
+    } else if out {
+        .Stop { through: false, edge: true }
+    } else if hit(placed, Pt { x: nx, z: nz }, parent, from) {
+        .Stop { through: false, edge: false }
+    } else {
+        .Go { x: nx, z: nz, h: h2, turn: turn1 }
+    }
+}
+
+/// The block the streets grow in: its density, its edge, the box inside its
+/// frontage, its entrances, and the key its rolls are drawn with.
+@derive(Eq)
+pub struct Ctx { d: u32, outer: Box, box: Box, cand: Vec<Slot>, key: u32 }
+
+/// The streets of a block as they grow, oldest first, with what the next one
+/// must keep clear of. `rolls` counts the rolls spent.
+@derive(Eq)
+pub struct Growth {
+    rolls: u32 = 0,
+    next: u32 = 0,
+    placed: Vec<Placed> = [],
+    joints: Vec<Pt> = [],
+    mouths: Vec<Mouth> = [],
+    streets: Vec<Street> = [],
+    linked: u32 = 0,
+    bulb: u32 = 0,
+    thru: u32 = 0,
+}
+
+@overflow(wrap)
+pub fn Growth.roll(mut g: Growth, key: u32) -> u32 {
+    let r = draw(key, g.rolls)
+    g.rolls += 1
+    r
+}
+
+/// An entrance opens: a straight street through the frontage, from the road to
+/// the box, and a junction where it reaches the box.
+pub fn Growth.open(mut g: Growth, outer: Box, bx: Box, m: Slot) {
+    let e = entry(outer, bx, m)
+    g.joints.push(e.end)
+    g.mouths.push(Mouth { side: m.side, t: m.t })
+    g.streets.push(Street { tag: 2, bulb: false, pts: [e.start, e.end] })
+}
+
+/// Where a street starts and which way it faces, how deep in the tree it is,
+/// and the street and the point it leaves.
+@derive(Copy, Eq)
+pub struct Shoot { p: Pt, h: u32, depth: u32, parent: u32, from: Pt }
+
+/// A street's points, oldest first, and how it ended: at its target, or at the
+/// edge of the box.
+@derive(Eq)
+pub struct Walked { path: Vec<Pt>, through: bool, edge: bool }
+
+@overflow(wrap)
+pub fn Growth.walk(mut g: Growth, c: Ctx, a: Shoot, most: u32, target: Option<Pt>) -> Walked {
+    let aim = target is .Some(_)
+    let tg = target.unwrap_or(a.from)
+    let path: Vec<Pt> = [a.p]
+    let s: u32 = 0
+    let at = a.p
+    let h = a.h
+    let turn: u32 = 0
+    let steps = (most + 599) / STEP_CM + 1
+    for k in 0..=steps {
+        let r = g.roll(c.key)
+        if k == steps { break }
+        match step_of(c.box, g.placed, a.parent, a.from, aim, tg, at.x, at.z, h, turn, s, r) {
+            .Stop { through, edge } => {
+                if through { path.push(tg) }
+                return Walked { path, through, edge }
+            }
+            .Go { x, z, h: h2, turn: turn2 } => {
+                at = Pt { x, z }
+                h = h2
+                turn = turn2
+                s += STEP_CM
+                path.push(at)
+            }
+        }
+    }
+    Walked { path, through: false, edge: false }
+}
+
+/// How often a tip links on: a trunk nearly always, a branch more often than
+/// not, a twig half the time.
+pub fn link_odds(depth: u32) -> u32 {
+    match depth {
+        1 => 62259
+        2 => 45875
+        _ => 32768
+    }
+}
+
+/// Street spacing reads the density at 256 levels.
+pub fn level(d: u32) -> u32 { std.num.min(d, 1023) >> 2 }
+
+/// Branches leave every 80 m in the fields to every 45 m in town.
+@overflow(wrap)
+pub fn level_branch(l: u32) -> u32 { 8000 - 3500 * l / 256 }
+
+pub fn branch_every(d: u32) -> u32 { level_branch(level(d)) }
+
+/// Whether q lies ahead of the tip, coming from back: within 60 degrees, or
+/// anywhere ahead at the back of the shops.
+@overflow(wrap)
+pub fn ahead(back: Pt, tip: Pt, q: Pt, edge: bool) -> bool {
+    let ax = tip.x - back.x
+    let az = tip.z - back.z
+    let bx = q.x - tip.x
+    let bz = q.z - tip.z
+    let dot = ax * bx + az * bz
+    if edge { slt(0, dot) } else { slt(dist(tip, back) * dist(tip, q), dot * 2) }
+}
+
+/// The placed point a tip links on to, when the link is short and clear.
+@overflow(wrap)
+pub fn Growth.link(g: Growth, w: Walked, a: Shoot, r: u32) -> Option<Placed> {
+    if w.through { return .None }
+    let n = w.path.len()
+    let tip = w.path[n - 1]
+    let back = w.path[n - 1 - std.num.min(3, n - 1)]
+    let near = nearest(g.placed, tip, a.parent)?
+    let d = dist(tip, near.p)
+    let mid = Pt { x: tip.x + near.p.x >> 1, z: tip.z + near.p.z >> 1 }
+    let ok = d < (if w.edge { 8000 } else { 6000 })
+        && ahead(back, tip, near.p, w.edge)
+        && room_at(g.joints, near.p)
+        && r < link_odds(a.depth)
+        && !crossing(g.placed, mid, std.num.max(d >> 1, 200) - 200, near.id)
+    if ok { .Some(near) } else { .None }
+}
+
+/// A street that was kept, and its first branch point: how far along it, and on
+/// which side.
+@derive(Eq)
+pub struct Limb { id: u32, path: Vec<Pt>, depth: u32, at: u32, left: bool }
+
+/// Grow one street at most `most` long. With a target it steers for it, and is
+/// kept only if it gets there; without one it is kept if it ran far enough.
+/// Its tip links on or ends in a turning circle.
+@overflow(wrap)
+pub fn Growth.street(
+    mut g: Growth,
+    c: Ctx,
+    a: Shoot,
+    most: u32,
+    target: Option<Pt>,
+) -> Option<Limb> {
+    let w = g.walk(c, a, most, target)
+    let long = (w.path.len().to_u32() - 1) * STEP_CM >= 3000
+    if !long || (target is .Some(_) && !w.through) { return .None }
+    let r = g.roll(c.key)
+    let link = g.link(w, a, r)
+    let left = g.roll(c.key) < 32768
+    let every = branch_every(c.d)
+    let at = between(every * 3 / 5, every, g.roll(c.key))
+    let bulb = !w.through && link is .None
+    let id = g.next
+    let pts = w.path.clone()
+    if link is .Some(near) {
+        g.joints.push(near.p)
+        pts.push(near.p)
+        g.linked += 1
+    }
+    for k in 0..w.path.len() { g.placed.push(Placed { p: w.path[w.path.len() - 1 - k], id }) }
+    g.streets.push(Street { tag: 0, bulb, pts })
+    g.bulb += count(bulb)
+    g.thru += count(w.through)
+    g.next += 1
+    .Some(Limb { id, path: w.path, depth: a.depth, at, left })
+}
+
+// ---- The tree -----------------------------------------------------------------
+
+/// The entrances on one side, or off it.
+pub fn on_side(xs: [Slot], side: u32, on: bool) -> Vec<Slot> {
+    let out: Vec<Slot> = []
+    for s in xs {
+        if (s.side == side) == on { out.push(s) }
+    }
+    out
+}
+
+/// Where the first trunk may run through to: an entrance on the opposite road
+/// first, then the others, most wanted first; three tries.
+pub fn exits_of(cand: [Slot], first: Slot) -> Vec<Slot> {
+    let o = first.side ^ 1
+    let out = on_side(cand, o, true)
+    out.append_move(on_side(on_side(cand, first.side, false), o, false))
+    out.truncate(3)
+    out
+}
+
+/// An entrance no street uses yet, within 260 m and 50 degrees of a heading,
+/// with room for a junction where it meets the box; the nearest.
+@overflow(wrap)
+pub fn Growth.free_ahead(g: Growth, c: Ctx, q: Pt, h: u32) -> Option<Slot> {
+    let best: Option<Slot> = .None
+    let far: u32 = 26000
+    for s in c.cand {
+        let e = entry(c.outer, c.box, s).end
+        let d = dist(q, e)
+        let off = sabs(turn_from(atan2(e.z - q.z, e.x - q.x), h))
+        if !has_mouth(g.mouths, s.side, s.t) && d < far && off < 9074 && room_at(g.joints, e) {
+            best = .Some(s)
+            far = d
+        }
+    }
+    best
+}
+
+/// The branches of a street. They leave at 60 to 100 degrees, on alternating
+/// sides, now and then both sides at once: a crossing. Twigs are fewer than
+/// branches, and nothing leaves a twig.
+@overflow(wrap)
+pub fn Growth.branches(mut g: Growth, c: Ctx, move b: Limb) {
+    if b.depth >= 3 { return }
+    let every = branch_every(c.d)
+    let len = (b.path.len().to_u32() - 1) * STEP_CM
+    while b.at + LOK_FLOOR_CM < len {
+        let k = (b.at + 300) / STEP_CM
+        let q = b.path[k]
+        let q1 = base.at_or(b.path, k + 1, q)
+        let h = atan2(q1.z - q.z, q1.x - q.x)
+        b.at += between(every * 4 / 5, every * 6 / 5, g.roll(c.key))
+        if !room_at(g.joints, q) { continue }
+        g.joints.push(q)
+        let thin = g.roll(c.key) < 39322
+        if !(b.depth == 2 && thin) {
+            let both = g.roll(c.key) < 9830
+            let w1 = between(10948, 18254, g.roll(c.key))
+            let w2 = between(10948, 18254, g.roll(c.key))
+            let a = Shoot { p: q, h, depth: b.depth + 1, parent: b.id, from: q }
+            g.branch(c, Shoot { h: if b.left { h + w1 } else { h - w1 }, ..a })
+            if both { g.branch(c, Shoot { h: if b.left { h - w2 } else { h + w2 }, ..a }) }
+        }
+        b.left = !b.left
+    }
+}
+
+/// A branch that points at a free entrance on a big road steers for it, and
+/// becomes another way out of the block. Any other, or a twig, runs 150 to
+/// 320 m over the square root of its depth.
+@overflow(wrap)
+pub fn Growth.branch(mut g: Growth, c: Ctx, a: Shoot) {
+    if a.depth == 2 {
+        if g.free_ahead(c, a.p, a.h) is .Some(m) {
+            if g.street(c, a, 60000, .Some(entry(c.outer, c.box, m).end)) is .Some(b) {
+                g.open(c.outer, c.box, m)
+                g.branches(c, b)
+                return
+            }
+        }
+    }
+    let most = between(15000, 32000, g.roll(c.key)) * 1000 / (if a.depth == 2 { 1414 } else { 1732 })
+    if g.street(c, a, most, .None) is .Some(b) { g.branches(c, b) }
+}
+
+/// The first entrance's trunk tries to run through; then every entrance not
+/// yet open grows its own trunk, 260 to 480 m long, within 17 degrees of
+/// straight in.
+@overflow(wrap)
+pub fn Growth.tree(mut g: Growth, c: Ctx, used: [Slot]) {
+    let first = used[0]
+    let e = entry(c.outer, c.box, first)
+    let a = Shoot { p: e.end, h: e.h, depth: 1, parent: NONE_ID, from: e.end }
+    for x in exits_of(c.cand, first) {
+        if g.street(c, a, 120000, .Some(entry(c.outer, c.box, x).end)) is .Some(b) {
+            g.open(c.outer, c.box, first)
+            g.open(c.outer, c.box, x)
+            g.branches(c, b)
+            break
+        }
+    }
+    for m in used {
+        if has_mouth(g.mouths, m.side, m.t) { continue }
+        let e = entry(c.outer, c.box, m)
+        let h = e.h + (between(0, 6258, g.roll(c.key)) - 3129)
+        let most = between(26000, 48000, g.roll(c.key))
+        let a = Shoot { p: e.end, h, depth: 1, parent: NONE_ID, from: e.end }
+        if g.street(c, a, most, .None) is .Some(b) {
+            g.open(c.outer, c.box, m)
+            g.branches(c, b)
+        }
+    }
+}
+
+// ---- Lanes, combs and grids ---------------------------------------------------
+
+/// A lane round a box, and a mouth from each entrance to it.
+pub fn Growth.lane(mut g: Growth, outer: Box, bx: Box, entries: [Slot]) {
+    g.streets.push(Street {
+        tag: 1,
+        bulb: false,
+        pts: [
+            Pt { x: bx.x0, z: bx.z0 },
+            Pt { x: bx.x1, z: bx.z0 },
+            Pt { x: bx.x1, z: bx.z1 },
+            Pt { x: bx.x0, z: bx.z1 },
+            Pt { x: bx.x0, z: bx.z0 },
+        ],
+    })
+    for m in entries { g.open(outer, bx, m) }
+}
+
+/// Whether a cross street at a..b would meet the lane within 30 m of a mouth.
+@overflow(wrap)
+pub fn near_mouth(xs: [Slot], u: bool, a: u32, b: u32) -> bool {
+    for s in xs {
+        if along_u(s.side) == u
+            && std.num.min(sabs(s.at - a), sabs(s.at - b)) < 3000 { return true }
+    }
+    false
+}
+
+/// Streets across a lane, one every `gap` or so: across u (at a fixed x), or
+/// across v. A street leans by `lean`, its far end that much further on; it
+/// keeps the lokal floor from the lane's corners and 30 m from every mouth.
+@overflow(wrap)
+pub fn Growth.across(mut g: Growth, bx: Box, u: bool, gap: u32, lean: u32, ms: [Slot]) {
+    let lo = if u { bx.x0 } else { bx.z0 }
+    let hi = if u { bx.x1 } else { bx.z1 }
+    let n = std.num.max(base.div(hi - lo, gap), 1)
+    for k in 1..n {
+        let t = lo + (hi - lo) * k / n
+        let a = t - sdiv(lean, 2)
+        let b = t + sdiv(lean, 2)
+        if slt(smin(a, b), lo + LOK_FLOOR_CM) || slt(hi - LOK_FLOOR_CM, smax(a, b)) { continue }
+        if near_mouth(ms, u, a, b) { continue }
+        let pts: Vec<Pt> = if u {
+            [Pt { x: a, z: bx.z0 }, Pt { x: b, z: bx.z1 }]
+        } else {
+            [Pt { x: bx.x0, z: a }, Pt { x: bx.x1, z: b }]
+        }
+        g.streets.push(Street { tag: 3, bulb: false, pts })
+    }
+}
+
+/// Between streets 85 m in the fields, 55 m in town.
+@overflow(wrap)
+pub fn level_gap(l: u32) -> u32 { 8500 - 3000 * l / 256 }
+
+pub fn cross_gap(d: u32) -> u32 { level_gap(level(d)) }
+
+/// A comb's teeth lean up to 25 degrees, so the estate is not square to its
+/// frame.
+@overflow(wrap)
+pub fn Growth.comb(mut g: Growth, bx: Box, d: u32, r: u32, ms: [Slot]) {
+    let long_u = !slt(box_w(bx), box_h(bx))
+    let span = if long_u { box_h(bx) } else { box_w(bx) }
+    let a = sdiv((r * 2 - 1024) * 4589, 1024)
+    let s = sin14(a)
+    let lean = signed(is_neg(s), base.div(sabs(s) * span, cos14(a)))
+    g.across(bx, long_u, cross_gap(d), lean, ms)
+}
+
+// ---- Rings ----------------------------------------------------------------------
+
+/// A ring is as big as its court and a row of houses round it: alun-alun,
+/// pasar, sekolah, gudang; the long side, else the short one.
+pub fn ring_size(court: Civic, long: bool) -> u32 {
+    match court {
+        .Alun => if long { 15000 } else { 12500 }
+        .Pasar => if long { 11000 } else { 9000 }
+        .Sekolah => if long { 12000 } else { 9000 }
+        .Gudang => if long { 12000 } else { 9500 }
+    }
+}
+
+/// What is left beside a ring must be this wide to grow streets of its own.
+pub const RING_REST_CM: u32 = 10000
+
+/// The ring facing an entrance: centred on it along the road, the long side
+/// along the road; where what is left is too thin for streets, the ring takes
+/// it too.
+@overflow(wrap)
+pub fn ring_box(m: Slot, inner: Box, court: Civic) -> Box {
+    let across = along_u(m.side)
+    let au = ring_size(court, across)
+    let av = ring_size(court, !across)
+    let cu = if across {
+        clamp(m.at - (au >> 1), inner.x0, inner.x1 - au)
+    } else if m.side == 2 {
+        inner.x0
+    } else {
+        inner.x1 - au
+    }
+    let cv = if across {
+        if m.side == 0 { inner.z0 } else { inner.z1 - av }
+    } else {
+        clamp(m.at - (av >> 1), inner.z0, inner.z1 - av)
+    }
+    let a0 = smax(inner.x0, cu)
+    let a1 = smin(inner.x1, cu + au)
+    let b0 = smax(inner.z0, cv)
+    let b1 = smin(inner.z1, cv + av)
+    Box {
+        x0: if slt(a0 - inner.x0, RING_REST_CM) { inner.x0 } else { a0 },
+        x1: if slt(inner.x1 - a1, RING_REST_CM) { inner.x1 } else { a1 },
+        z0: if slt(b0 - inner.z0, RING_REST_CM) { inner.z0 } else { b0 },
+        z1: if slt(inner.z1 - b1, RING_REST_CM) { inner.z1 } else { b1 },
+    }
+}
+
+@derive(Eq)
+pub struct Placing { ring: Box, entries: Vec<Slot> }
+
+/// The ring at the first entrance, most wanted first, that leaves it an
+/// entrance of its own.
+pub fn place_ring(
+    xs: [Slot],
+    seed: u32,
+    es: Edge,
+    en: Edge,
+    ew: Edge,
+    ee: Edge,
+    inner: Box,
+    court: Civic,
+    mu: u32,
+    mv: u32,
+) -> Placing {
+    for m in xs {
+        let ring = ring_box(m, inner, court)
+        let e = entrances(seed, es, en, ew, ee, ring, inner, mu, mv)
+        if !e.is_empty() { return Placing { ring, entries: pick_used(e) } }
+    }
+    Placing { ring: inner, entries: pick_used(xs) }
+}
+
+/// Between a ring's lane and the streets beside it: two rows of lots.
+pub const RING_GAP_CM: u32 = 2600
+
+/// What is left beside a ring: a strip along its open sides in u, then along
+/// its open sides in v, between them.
+@overflow(wrap)
+pub fn rests_of(ring: Box, inner: Box) -> Vec<Box> {
+    let out: Vec<Box> = []
+    if slt(ring.x1, inner.x1) { out.push(Box { x0: ring.x1 + RING_GAP_CM, ..inner }) }
+    if slt(inner.x0, ring.x0) { out.push(Box { x1: ring.x0 - RING_GAP_CM, ..inner }) }
+    if slt(ring.z1, inner.z1) {
+        out.push(Box { x0: ring.x0, x1: ring.x1, z0: ring.z1 + RING_GAP_CM, z1: inner.z1 })
+    }
+    if slt(inner.z0, ring.z0) {
+        out.push(Box { x0: ring.x0, x1: ring.x1, z0: inner.z0, z1: ring.z0 - RING_GAP_CM })
+    }
+    out
+}
+
+// ---- A block --------------------------------------------------------------------
+
+/// What a block became, a ring's court and lane, its streets and the entrances
+/// they use, and how its tree streets end.
+@derive(Eq)
+pub struct Fill {
+    land: Land,
+    court: Option<Civic>,
+    ring: Box,
+    streets: Vec<Street>,
+    mouths: Vec<Mouth>,
+    linked: u32,
+    bulb: u32,
+    thru: u32,
+}
+
+/// The streets come newest first, the order the lots along them are laid in.
+pub fn fill_of(land: Land, court: Option<Civic>, ring: Box, move g: Growth) -> Fill {
+    g.streets.reverse()
+    g.mouths.reverse()
+    Fill {
+        land,
+        court,
+        ring,
+        streets: g.streets,
+        mouths: g.mouths,
+        linked: g.linked,
+        bulb: g.bulb,
+        thru: g.thru,
+    }
+}
+
+pub fn zero_box() -> Box { Box { x0: 0, x1: 0, z0: 0, z1: 0 } }
+
+/// A block with no streets in it.
+pub fn open_ground(land: Land) -> Fill { fill_of(land, .None, zero_box(), Growth {}) }
+
+/// The frontage row on a main road is 35 m deep; a side with no road keeps 12 m.
+pub fn inset(e: Edge) -> u32 { if e.road { 3500 } else { 1200 } }
+
+/// Fill the block (u0..u1, v0..v1 in 65536ths) of cell (i, j), with the road,
+/// or none, on each side of it. Sawah and kebun stay open; a block too small
+/// for streets, or with no entrance, is shops along its roads.
+@overflow(wrap)
+pub fn block_fill(
+    seed: u32,
+    i: u32,
+    j: u32,
+    u0: u32,
+    u1: u32,
+    v0: u32,
+    v1: u32,
+    es: Edge,
+    en: Edge,
+    ew: Edge,
+    ee: Edge,
+) -> Fill {
+    let f = frame_of(seed, i, j)
+    let outer = Box {
+        x0: mul16(f.mu, u0),
+        x1: mul16(f.mu, u1),
+        z0: mul16(f.mv, v0),
+        z1: mul16(f.mv, v1),
+    }
+    let mid = frame_at(f, u0 + u1 >> 1, v0 + v1 >> 1)
+    let d = density(seed, mid.x, mid.z)
+    let r = roll(hash5(seed, 11, i, j, u0, v0))
+    let land = land_of(d, r)
+    if land is .Sawah | .Kebun { return open_ground(land) }
+    let bx = Box {
+        x0: outer.x0 + inset(ew),
+        x1: outer.x1 - inset(ee),
+        z0: outer.z0 + inset(es),
+        z1: outer.z1 - inset(en),
+    }
+    let cand = entrances(seed, es, en, ew, ee, bx, bx, f.mu, f.mv)
+    if !roomy(bx, 7000) || cand.is_empty() { return open_ground(.Shops) }
+    let used = pick_used(cand)
+    let g = Growth {}
+    match land {
+        .Tree => {
+            g.tree(Ctx { d, outer, box: bx, cand, key: hash6(seed, 20, i, j, u0, v0, 0) }, used)
+            fill_of(land, .None, zero_box(), g)
+        }
+        .Comb => {
+            g.lane(outer, bx, used)
+            g.comb(bx, d, r, used)
+            fill_of(land, .None, zero_box(), g)
+        }
+        .Grid => {
+            let gap = cross_gap(d)
+            g.lane(outer, bx, used)
+            g.across(bx, false, gap * 7 / 5, 0, used)
+            g.across(bx, true, gap * 6 / 5, 0, used)
+            fill_of(land, .None, zero_box(), g)
+        }
+        .Ring => {
+            let court = court(d, roll(hash5(seed, 14, i, j, u0, v0)))
+            let p = place_ring(cand, seed, es, en, ew, ee, bx, court, f.mu, f.mv)
+            g.lane(outer, p.ring, p.entries)
+            // Each strip beside the ring that is wide enough, and has an entrance,
+            // grows its own tree.
+            let k: u32 = 0
+            for rest in rests_of(p.ring, bx) {
+                k += 1
+                let e = entrances(seed, es, en, ew, ee, rest, bx, f.mu, f.mv)
+                if !roomy(rest, 7000) || e.is_empty() { continue }
+                let used = pick_used(e)
+                let key = hash6(seed, 20, i, j, u0, v0, k)
+                g.tree(Ctx { d, outer, box: rest, cand: e, key }, used)
+            }
+            fill_of(land, .Some(court), p.ring, g)
+        }
+        _ => open_ground(.Shops)
+    }
+}
+
+// ---- For the laws: the spacing the density sets ---------------------------------
+
+/// Whether ok holds at every level of density. Spacing reads density only
+/// through `level`, so this is every density.
+pub fn at_every_level(ok: u32 -> bool) -> bool {
+    for l: u32 in 0..256 {
+        if !ok(l) { return false }
+    }
+    true
+}
+
+/// Streets across a lane stand at least `cross_gap` apart, since a lane of
+/// length L holds floor(L / gap) of them; the grid's are wider still. That
+/// leaves two rows of lots, back to back, between two streets.
+@overflow(wrap)
+pub fn every_cross_gap_holds_lots() -> bool {
+    at_every_level({ l => level_gap(l) >= CLEAR_CM * 2 })
+}
+
+/// Branch points along a street stand at least four fifths of `branch_every`
+/// apart: never nearer than the lokal floor.
+@overflow(wrap)
+pub fn every_branch_gap_keeps_floor() -> bool {
+    at_every_level({ l => level_branch(l) * 4 / 5 >= LOK_FLOOR_CM })
+}
+
+// ===========================================================================
+// A whole cell: its roads, its blocks and the streets in them, on the ground
+//
+// The cell owns its south and west lattice roads, so every road of the world
+// belongs to exactly one cell. Points are world centimetres; a block's
+// corners are in 65536ths of the frame.
+// ===========================================================================
+
+/// 0 the lattice road east from the corner, 9 the one south, 1 a collector
+/// across u, 2 one across v, 3 the river, 4 a tree street, 5 one ending in a
+/// turning circle, 6 a ring lane, 7 a mouth, 8 a cross street.
+@derive(Eq, wire.Wire)
+pub struct Line { kind: u32, tag: u32, pts: Vec<Pt> }
+
+@derive(Eq)
+pub struct Blk {
+    u0: u32,
+    u1: u32,
+    v0: u32,
+    v1: u32,
+    d: u32,
+    s_road: bool,
+    n_road: bool,
+    w_road: bool,
+    e_road: bool,
+    fill: Fill,
+}
+
+@derive(Eq)
+pub struct Cell { f: Frame, lines: Vec<Line>, blocks: Vec<Blk> }
+
+/// A road's 65 points.
+pub fn road_pts(seed: u32, i: u32, j: u32, east: bool) -> Vec<Pt> {
+    let k = curve_of(seed, i, j, east)
+    let out: Vec<Pt> = []
+    for s: u32 in 0..=64 { out.push(curve_at(k, s * 1024)) }
+    out
+}
+
+/// The points of the line across the frame at a fixed u (or v).
+pub fn frame_pts(f: Frame, fixed_u: bool, at: u32) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    for s: u32 in 0..=64 { out.push(frame_on(f, fixed_u, at, s * 1024)) }
+    out
+}
+
+pub fn river_pts(seed: u32, i: u32, j: u32, f: Frame) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    for s: u32 in 0..=24 {
+        let u = s * 65536 / 24
+        out.push(frame_at(f, u, river_v(seed, i, j, u)))
+    }
+    out
+}
+
+/// x / m in 65536ths, exactly, for x below 2^23.
+@overflow(wrap)
+pub fn frac16(x: u32, m: u32) -> u32 {
+    let mm = std.num.max(m, 1)
+    let hi = base.div(x * 256, mm)
+    let r = x * 256 - hi * mm
+    hi * 256 + base.div(r * 256, mm)
+}
+
+/// A point of the block's metric frame, on the ground.
+pub fn on_ground(f: Frame, p: Pt) -> Pt { frame_at(f, frac16(p.x, f.mu), frac16(p.z, f.mv)) }
+
+/// A street of the block's metric frame, on the ground: each straight run of
+/// it drawn every 10 m or so through the frame, so it bends with the frame.
+@overflow(wrap)
+pub fn street_world(ps: [Pt], f: Frame) -> Vec<Pt> {
+    let out: Vec<Pt> = []
+    let prev = Pt { x: 0, z: 0 }
+    for q in ps {
+        if out.is_empty() {
+            out.push(on_ground(f, q))
+        } else {
+            let n = std.num.max(1, (dist(prev, q) + 995) / 1000)
+            for k in 1..=n { out.push(on_ground(f, pt_lerp(prev, q, k * 65536 / n))) }
+        }
+        prev = q
+    }
+    out
+}
+
+/// The road along a lattice side of the cell, with the collectors' mouths on
+/// it from either side.
+pub fn side_edge(seed: u32, i: u32, j: u32, east: bool) -> Edge {
+    Edge {
+        road: has_road(seed, i, j, east),
+        k0: i,
+        k1: j,
+        k2: if east { 0 } else { 1 },
+        len: road_length(seed, i, j, east),
+        a0: side_mouth(seed, i, j, east, 0),
+        a1: side_mouth(seed, i, j, east, 1),
+        t0: 0,
+        t1: 65536,
+    }
+}
+
+pub const FAR: u32 = 4294967295
+
+pub fn no_edge() -> Edge {
+    Edge { road: false, k0: 0, k1: 0, k2: 0, len: 0, a0: FAR, a1: FAR, t0: 0, t1: 0 }
+}
+
+@overflow(wrap)
+pub fn make_blk(
+    seed: u32,
+    i: u32,
+    j: u32,
+    f: Frame,
+    u0: u32,
+    u1: u32,
+    v0: u32,
+    v1: u32,
+    es: Edge,
+    en: Edge,
+    ew: Edge,
+    ee: Edge,
+) -> Blk {
+    let mid = frame_at(f, u0 + u1 >> 1, v0 + v1 >> 1)
+    Blk {
+        u0,
+        u1,
+        v0,
+        v1,
+        d: density(seed, mid.x, mid.z),
+        s_road: es.road,
+        n_road: en.road,
+        w_road: ew.road,
+        e_road: ee.road,
+        fill: block_fill(seed, i, j, u0, u1, v0, v1, es, en, ew, ee),
+    }
+}
+
+/// The water's v-range over u0..u1, from 17 samples.
+pub fn water_span(seed: u32, i: u32, j: u32, u0: u32, u1: u32) -> (u32, u32) {
+    let lo: u32 = 65536
+    let hi: u32 = 0
+    for k: u32 in 0..=16 {
+        let v = river_v(seed, i, j, lerp(u0, u1, k * 4096))
+        lo = std.num.min(lo, v)
+        hi = std.num.max(hi, v)
+    }
+    (lo, hi)
+}
+
+/// The cuts at 0 and 65536 and a collector between, if there is one.
+pub fn cuts_list(c: u32) -> Vec<u32> { if c == 0 { [0, 65536] } else { [0, c, 65536] } }
+
+/// The collector across u (fixed_u) or across v, as the edge of a block.
+pub fn cut_edge(f: Frame, i: u32, j: u32, fixed_u: bool, at: u32, other: u32) -> Edge {
+    Edge {
+        road: true,
+        k0: i,
+        k1: j,
+        k2: if fixed_u { 3 } else { 2 },
+        len: if at == 0 { 0 } else { frame_to(f, fixed_u, at, 65536) },
+        a0: if other == 0 { FAR } else { other },
+        a1: FAR,
+        t0: 0,
+        t1: 0,
+    }
+}
+
+/// The cell (i, j): its own roads, its collectors, its river, and its blocks
+/// with the streets inside them.
+pub fn cell_of(seed: u32, i: u32, j: u32) -> Cell {
+    let c = cell_cuts(seed, i, j)
+    let f = frame_of(seed, i, j)
+    let blocks = cell_blocks(seed, i, j)
+    let lines: Vec<Line> = []
+    for east in [true, false] {
+        if !has_road(seed, i, j, east) { continue }
+        let pts = road_pts(seed, i, j, east)
+        lines.push(Line { kind: road_code(i, j, east), tag: if east { 0 } else { 9 }, pts })
+    }
+    if c.uc != 0 { lines.push(Line { kind: 2, tag: 1, pts: frame_pts(f, true, c.uc) }) }
+    if c.vc != 0 { lines.push(Line { kind: 2, tag: 2, pts: frame_pts(f, false, c.vc) }) }
+    if river_row(j) { lines.push(Line { kind: 0, tag: 3, pts: river_pts(seed, i, j, f) }) }
+    for b in blocks {
+        for s in b.fill.streets {
+            let tag = if s.tag != 0 { s.tag + 5 } else if s.bulb { 5 } else { 4 }
+            lines.push(Line { kind: 3, tag, pts: street_world(s.pts, f) })
+        }
+    }
+    Cell { f, lines, blocks }
+}
+
+/// The blocks of cell (i, j) with their streets, without the lines drawn for
+/// them: what the game needs to drive a lokal street, at a fraction of a cell.
+@overflow(wrap)
+pub fn cell_blocks(seed: u32, i: u32, j: u32) -> Vec<Blk> {
+    let c = cell_cuts(seed, i, j)
+    let f = frame_of(seed, i, j)
+    let south = side_edge(seed, i, j, true)
+    let north = side_edge(seed, i, j + 1, true)
+    let west = side_edge(seed, i, j, false)
+    let east = side_edge(seed, i + 1, j, false)
+    let cu = cut_edge(f, i, j, true, c.uc, c.vc)
+    let cv = cut_edge(f, i, j, false, c.vc, c.uc)
+    let us = cuts_list(c.uc)
+    let vs = cuts_list(c.vc)
+    let out: Vec<Blk> = []
+    for a in 1..us.len() {
+        let u0 = us[a - 1]
+        let u1 = us[a]
+        for b in 1..vs.len() {
+            let v0 = vs[b - 1]
+            let v1 = vs[b]
+            let es = Edge { t0: u0, t1: u1, ..if v0 == 0 { south } else { cv } }
+            let en = Edge { t0: u0, t1: u1, ..if v1 == 65536 { north } else { cv } }
+            let ew = Edge { t0: v0, t1: v1, ..if u0 == 0 { west } else { cu } }
+            let ee = Edge { t0: v0, t1: v1, ..if u1 == 65536 { east } else { cu } }
+            if river_row(j) {
+                // The water splits the cell, and leaves a green bank of 15 m each side.
+                let bank = frac16(RIVER_HALF_CM + 1500, f.mv)
+                let water = water_span(seed, i, j, u0, u1)
+                let none = no_edge()
+                out.push(make_blk(seed, i, j, f, u0, u1, v0, water.0 - bank, es, none, ew, ee))
+                out.push(make_blk(seed, i, j, f, u0, u1, water.1 + bank, v1, none, en, ew, ee))
+            } else {
+                out.push(make_blk(seed, i, j, f, u0, u1, v0, v1, es, en, ew, ee))
+            }
+        }
+    }
+    out
+}

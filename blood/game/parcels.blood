@@ -1,0 +1,1148 @@
+// lajur — layer 4 of the world: what stands on each cell.
+//
+// A cell's roads and blocks become placements: a lot for each building, the
+// civic courts inside ring blocks, and big round canopies (mangga, beringin,
+// flamboyan, bambu) wherever land is left. Everything is a function of
+// (seed, i, j), and every placement stays inside its own cell's blocks, so
+// cells stay order-free and never overlap.
+//
+// Positions are metres as f32, measured from the cell's first corner, so a
+// cell far from the origin keeps its precision. Only the IEEE operations that
+// round the same way on every target are used: no sine, cosine or arc
+// tangent. Rolls are a hash's top 24 bits, as a fraction.
+namespace game.parcels
+
+// ===========================================================================
+// Points and rolls
+// ===========================================================================
+
+@derive(Copy, wire.Wire)
+pub struct Point { x: f32, z: f32 }
+
+/// Signed centimetres to metres.
+pub fn metres(cm: u32) -> f32 {
+    let size = game.world.sabs(cm).to_f32() / 100.0
+    if game.world.is_neg(cm) { -size } else { size }
+}
+
+/// A point of the world, centimetres, from the cell's first corner.
+@overflow(wrap)
+pub fn local(origin: game.world.Pt, p: game.world.Pt) -> Point {
+    Point { x: metres(p.x - origin.x), z: metres(p.z - origin.z) }
+}
+
+/// A roll in [0, 1), picked by the numbers it is drawn for.
+pub fn draw(move key: u32, picks: [u32]) -> f32 {
+    for n in picks { key = game.world.mix(key, n) }
+    (key >> 8).to_f32() / 16777216.0
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// A nonnegative number rounded down.
+pub fn floor(x: f32) -> u32 { base.fmax(x, 0.0).floor().to_u32() }
+
+pub fn hypot(x: f32, z: f32) -> f32 { (x * x + z * z).sqrt() }
+
+// ===========================================================================
+// Polygons
+// ===========================================================================
+
+pub fn in_poly(p: Point, poly: [Point]) -> bool {
+    let prev = base.last_or(poly, p)
+    let inside = false
+    for q in poly {
+        if q.z > p.z != prev.z > p.z
+            && p.x < (prev.x - q.x) * (p.z - q.z) / (prev.z - q.z) + q.x { inside = !inside }
+        prev = q
+    }
+    inside
+}
+
+/// The squared distance from p to the segment ab.
+pub fn point_seg2(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let l = dx * dx + dz * dz
+    let along = (p.x - a.x) * dx + (p.z - a.z) * dz
+    let t = base.fmin(base.fmax(along / base.fmax(l, 0.000001), 0.0), 1.0)
+    let ex = p.x - a.x - t * dx
+    let ez = p.z - a.z - t * dz
+    ex * ex + ez * ez
+}
+
+pub fn cross(o: Point, a: Point, b: Point) -> f32 {
+    (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x)
+}
+
+/// The squared distance between two segments; 0 where they cross.
+pub fn seg_seg2(a: Point, b: Point, c: Point, d: Point) -> f32 {
+    if cross(a, b, c) * cross(a, b, d) < 0.0 && cross(c, d, a) * cross(c, d, b) < 0.0 { return 0.0 }
+    base.fmin(
+        base.fmin(point_seg2(c, a, b), point_seg2(d, a, b)),
+        base.fmin(point_seg2(a, c, d), point_seg2(b, c, d)),
+    )
+}
+
+/// The distance from a polygon to a segment; 0 where the segment starts
+/// inside. The root is taken once, of the least square.
+pub fn poly_seg(poly: [Point], a: Point, b: Point) -> f32 {
+    if in_poly(a, poly) { return 0.0 }
+    let best: f32 = 1000000000000.0
+    let prev = base.last_or(poly, a)
+    for q in poly {
+        best = base.fmin(best, seg_seg2(prev, q, a, b))
+        prev = q
+    }
+    best.sqrt()
+}
+
+@derive(Copy)
+pub struct Span { lo: f32, hi: f32 }
+
+/// How far a polygon reaches along a direction.
+pub fn project(poly: [Point], ux: f32, uz: f32) -> Span {
+    let span = Span { lo: 1000000.0, hi: -1000000.0 }
+    for q in poly {
+        let s = q.x * ux + q.z * uz
+        span.lo = base.fmin(span.lo, s)
+        span.hi = base.fmax(span.hi, s)
+    }
+    span
+}
+
+/// Whether an edge of `edges` is an axis that separates the two polygons.
+pub fn separates(edges: [Point], a: [Point], b: [Point], gap: f32) -> bool {
+    let prev = base.last_or(edges, Point { x: 0.0, z: 0.0 })
+    for q in edges {
+        let nx = q.z - prev.z
+        let nz = prev.x - q.x
+        let l = base.fmax(hypot(nx, nz), 0.000001)
+        let sa = project(a, nx / l, nz / l)
+        let sb = project(b, nx / l, nz / l)
+        if sa.hi + gap <= sb.lo || sb.hi + gap <= sa.lo { return true }
+        prev = q
+    }
+    false
+}
+
+/// Two convex polygons overlap, by separating axes, with a small gap allowed.
+pub fn overlap(a: [Point], b: [Point]) -> bool {
+    !separates(a, a, b, 0.3) && !separates(b, a, b, 0.3)
+}
+
+// ===========================================================================
+// Boxes
+// ===========================================================================
+
+@derive(Copy)
+pub struct Box { x0: f32, z0: f32, x1: f32, z1: f32 }
+
+pub fn Box.of(points: [Point]) -> Box {
+    let b = Box { x0: 1000000.0, z0: 1000000.0, x1: -1000000.0, z1: -1000000.0 }
+    for q in points {
+        b.x0 = base.fmin(b.x0, q.x)
+        b.z0 = base.fmin(b.z0, q.z)
+        b.x1 = base.fmax(b.x1, q.x)
+        b.z1 = base.fmax(b.z1, q.z)
+    }
+    b
+}
+
+pub fn Box.around(p: Point, d: f32) -> Box {
+    Box { x0: p.x - d, z0: p.z - d, x1: p.x + d, z1: p.z + d }
+}
+
+pub fn Box.grown(b: Box, d: f32) -> Box {
+    Box { x0: b.x0 - d, z0: b.z0 - d, x1: b.x1 + d, z1: b.z1 + d }
+}
+
+pub fn Box.has(b: Box, p: Point) -> bool {
+    p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1
+}
+
+pub fn Box.meets(a: Box, b: Box) -> bool {
+    a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1
+}
+
+/// The squared distance from p to a box: no more than to anything inside it.
+pub fn Box.gap2(b: Box, p: Point) -> f32 {
+    let dx = base.fmax(base.fmax(b.x0 - p.x, p.x - b.x1), 0.0)
+    let dz = base.fmax(base.fmax(b.z0 - p.z, p.z - b.z1), 0.0)
+    dx * dx + dz * dz
+}
+
+// ===========================================================================
+// What is near: 48 m buckets over the cell
+//
+// 32 by 32 buckets from 320 m before the cell's first corner; anything past
+// the edge falls in the edge bucket, so a query there only looks at more.
+// An item sits in every bucket its box touches; a query reads every bucket
+// its box touches and may see an item twice, which no test minds.
+// ===========================================================================
+
+pub const GRID: u32 = 32
+
+pub struct Grid<T> { items: Vec<T>, buckets: Vec<Vec<u32>> }
+
+pub fn Grid.new<T>() -> Grid<T> {
+    let buckets: Vec<Vec<u32>> = []
+    for _ in 0..GRID * GRID { buckets.push([]) }
+    Grid { items: [], buckets }
+}
+
+/// The buckets a box touches, as first and last column and row.
+@derive(Copy)
+pub struct Reach { x0: u32, z0: u32, x1: u32, z1: u32 }
+
+pub fn bucket(x: f32) -> u32 { floor(base.fmin((x + 320.0) / 48.0, 31.0)) }
+
+pub fn Reach.of(b: Box) -> Reach {
+    let x0 = bucket(b.x0)
+    let z0 = bucket(b.z0)
+    Reach { x0, z0, x1: std.num.max(bucket(b.x1), x0), z1: std.num.max(bucket(b.z1), z0) }
+}
+
+/// Put an item in every bucket of a box.
+pub fn Grid.add<T>(mut g: Grid<T>, box: Box, move item: T) {
+    let k = g.items.len().to_u32()
+    g.items.push(move item)
+    let r = Reach.of(box)
+    for z in r.z0..=r.z1 {
+        for x in r.x0..=r.x1 { g.buckets[z * GRID + x].push(k) }
+    }
+}
+
+/// Whether `holds` answers true for anything in the buckets of a box.
+pub fn Grid.any<T>(g: Grid<T>, box: Box, holds: T -> bool) -> bool {
+    let r = Reach.of(box)
+    for z in r.z0..=r.z1 {
+        for x in r.x0..=r.x1 {
+            for k in g.buckets[z * GRID + x] {
+                if holds(g.items[k]) { return true }
+            }
+        }
+    }
+    false
+}
+
+// ===========================================================================
+// Tables
+// ===========================================================================
+
+/// Half the carriageway by road class; the river counts as a road 28 m wide.
+pub fn road_half(kind: u32) -> f32 {
+    match kind {
+        1 => 7.0
+        2 => 4.5
+        3 => 2.0
+        _ => 14.0
+    }
+}
+
+/// Centreline to a lot's front, by road class.
+pub fn front(kind: u32) -> f32 {
+    match kind {
+        1 => 10.0
+        2 => 7.0
+        _ => 3.5
+    }
+}
+
+/// What a building is.
+@derive(Copy, Eq, wire.Wire)
+pub enum Use {
+    Rumah
+    Petak
+    Kos
+    Warung
+    Ruko
+    Minimarket
+    Bengkel
+    Gudang
+    Kantor
+    Apartemen
+    Rusun
+    Mal
+    Masjid
+    Gereja
+    Klenteng
+    Sekolah
+    Puskesmas
+    Spbu
+}
+
+/// The least and most a building is wide and deep, and the gap it leaves
+/// before the next.
+@derive(Copy)
+pub struct Size { w0: f32, w1: f32, d0: f32, d1: f32, gap: f32 }
+
+pub fn Use.size(u: Use) -> Size {
+    match u {
+        .Rumah => Size { w0: 8.0, w1: 11.0, d0: 10.0, d1: 14.0, gap: 1.5 }
+        .Petak => Size { w0: 14.0, w1: 18.0, d0: 8.0, d1: 10.0, gap: 1.0 }
+        .Kos => Size { w0: 10.0, w1: 13.0, d0: 12.0, d1: 15.0, gap: 1.5 }
+        .Warung => Size { w0: 5.0, w1: 7.0, d0: 5.0, d1: 7.0, gap: 1.0 }
+        .Ruko => Size { w0: 4.5, w1: 6.0, d0: 13.0, d1: 16.0, gap: 0.0 }
+        .Minimarket => Size { w0: 13.0, w1: 16.0, d0: 16.0, d1: 20.0, gap: 3.0 }
+        .Bengkel => Size { w0: 9.0, w1: 12.0, d0: 10.0, d1: 14.0, gap: 2.0 }
+        .Gudang => Size { w0: 25.0, w1: 35.0, d0: 20.0, d1: 28.0, gap: 3.0 }
+        .Kantor => Size { w0: 22.0, w1: 28.0, d0: 20.0, d1: 26.0, gap: 4.0 }
+        .Apartemen => Size { w0: 22.0, w1: 26.0, d0: 22.0, d1: 26.0, gap: 5.0 }
+        .Rusun => Size { w0: 30.0, w1: 40.0, d0: 12.0, d1: 14.0, gap: 5.0 }
+        .Mal => Size { w0: 55.0, w1: 70.0, d0: 40.0, d1: 50.0, gap: 5.0 }
+        .Masjid => Size { w0: 15.0, w1: 20.0, d0: 15.0, d1: 20.0, gap: 3.0 }
+        .Gereja => Size { w0: 18.0, w1: 24.0, d0: 24.0, d1: 30.0, gap: 3.0 }
+        .Klenteng => Size { w0: 16.0, w1: 20.0, d0: 18.0, d1: 22.0, gap: 3.0 }
+        .Sekolah => Size { w0: 40.0, w1: 50.0, d0: 30.0, d1: 38.0, gap: 3.0 }
+        .Puskesmas => Size { w0: 20.0, w1: 26.0, d0: 16.0, d1: 20.0, gap: 3.0 }
+        .Spbu => Size { w0: 32.0, w1: 40.0, d0: 26.0, d1: 32.0, gap: 3.0 }
+    }
+}
+
+pub fn Size.width(s: Size, h: f32) -> f32 { lerp(s.w0, s.w1, h) }
+
+pub fn Size.depth(s: Size, h: f32) -> f32 { lerp(s.d0, s.d1, h) }
+
+/// One step of a table read with a roll: `usage` for a roll under `under` that
+/// no step before it took.
+@derive(Copy)
+pub struct Cut { under: f32, usage: Use }
+
+pub fn pick(cuts: [Cut], h: f32) -> Option<Use> {
+    for c in cuts {
+        if h < c.under { return .Some(c.usage) }
+    }
+    .None
+}
+
+/// A house along a road through the fields.
+pub fn ribbon_use(h: f32) -> Use {
+    pick([Cut { under: 0.74, usage: .Rumah }, Cut { under: 0.9, usage: .Warung }], h) ?? .Petak
+}
+
+/// A civic single, or none: an spbu only on an arterial, a klenteng only in
+/// town.
+pub fn civic_use(kind: u32, d: f32, h: f32) -> Option<Use> {
+    pick(
+        [
+            Cut { under: if kind == 1 { 0.05 } else { 0.0 }, usage: .Spbu },
+            Cut { under: 0.11, usage: .Masjid },
+            Cut { under: 0.16, usage: .Sekolah },
+            Cut { under: 0.18, usage: .Puskesmas },
+            Cut { under: 0.2, usage: .Gereja },
+            Cut { under: if d > 0.55 { 0.21 } else { 0.0 }, usage: .Klenteng },
+        ],
+        h,
+    )
+}
+
+/// Past this density a block is the town's core.
+pub const CORE: f32 = 0.72
+
+/// What a lot facing a main road is, at density d.
+pub fn main_use(d: f32, h: f32) -> Use {
+    if d > CORE {
+        pick(
+            [
+                Cut { under: 0.34, usage: .Ruko },
+                Cut { under: 0.46, usage: .Kantor },
+                Cut { under: 0.56, usage: .Apartemen },
+                Cut { under: 0.66, usage: .Minimarket },
+                Cut { under: 0.74, usage: .Rusun },
+                Cut { under: 0.77, usage: .Mal },
+                Cut { under: 0.87, usage: .Warung },
+            ],
+            h,
+        ) ?? .Kos
+    } else {
+        pick(
+            [
+                Cut { under: 0.4, usage: .Ruko },
+                Cut { under: 0.52, usage: .Warung },
+                Cut { under: 0.66, usage: .Rumah },
+                Cut { under: 0.74, usage: .Minimarket },
+                Cut { under: 0.83, usage: .Bengkel },
+                Cut { under: 0.9, usage: .Kos },
+                Cut { under: if d < 0.32 { 0.93 } else { 0.0 }, usage: .Gudang },
+            ],
+            h,
+        ) ?? .Ruko
+    }
+}
+
+/// What a lot facing a lokal street is, in a block that became `land`.
+pub fn lokal_use(land: game.world.Land, d: f32, h: f32) -> Use {
+    if land is .Grid && d > CORE {
+        pick(
+            [
+                Cut { under: 0.25, usage: .Kos },
+                Cut { under: 0.45, usage: .Ruko },
+                Cut { under: 0.6, usage: .Kantor },
+                Cut { under: 0.74, usage: .Apartemen },
+                Cut { under: 0.86, usage: .Rusun },
+                Cut { under: 0.95, usage: .Minimarket },
+            ],
+            h,
+        ) ?? .Warung
+    } else if land is .Shops {
+        pick([Cut { under: 0.5, usage: .Ruko }, Cut { under: 0.8, usage: .Rumah }], h) ?? .Warung
+    } else {
+        pick(
+            [
+                Cut { under: 0.56, usage: .Rumah },
+                Cut { under: 0.7, usage: .Petak },
+                Cut { under: 0.7 + (if d > 0.5 { 0.14 } else { 0.05 }), usage: .Kos },
+                Cut { under: 0.89, usage: .Warung },
+            ],
+            h,
+        ) ?? .Rumah
+    }
+}
+
+/// What a lot on the back lattice is.
+pub fn back_use(core: bool, d: f32, h: f32) -> Use {
+    if core {
+        pick([Cut { under: 0.4, usage: .Apartemen }, Cut { under: 0.7, usage: .Rusun }], h) ?? .Kantor
+    } else {
+        pick(
+            [
+                Cut { under: 0.68, usage: .Rumah },
+                Cut { under: 0.82, usage: .Petak },
+                Cut { under: if d > 0.5 { 2.0 } else { 0.9 }, usage: .Kos },
+            ],
+            h,
+        ) ?? .Rumah
+    }
+}
+
+// ===========================================================================
+// The cell, as the parcels see it
+// ===========================================================================
+
+/// A block: what it became, its density, and its outline on the ground.
+pub struct Block { land: game.world.Land, d: f32, poly: Vec<Point>, box: Box }
+
+pub fn Block.core(b: Block) -> bool { b.land is .Grid && b.d > CORE }
+
+/// A straight run of a road: from a point, its direction, where along the
+/// road it starts, and its length.
+@derive(Copy)
+pub struct Run { a: Point, t: Point, s0: f32, l: f32 }
+
+/// A road, measured.
+pub struct Road { kind: u32, len: f32, runs: Vec<Run> }
+
+/// A piece of a road in the index, with its own box.
+@derive(Copy)
+pub struct Seg { a: Point, b: Point, kind: u32, box: Box }
+
+pub struct Cell { key: u32, roads: Grid<Seg>, blocks: Vec<Block>, streets: Vec<Road> }
+
+/// A rectangle of the frame (65536ths) on the ground, n points a side, round
+/// from its corner at (u0, v0).
+@overflow(wrap)
+pub fn frame_poly(
+    f: game.world.Frame,
+    u0: u32,
+    u1: u32,
+    v0: u32,
+    v1: u32,
+    n: u32,
+) -> Vec<Point> {
+    let us = [u0, u1, u1, u0, u0]
+    let vs = [v0, v0, v1, v1, v0]
+    let out: Vec<Point> = []
+    for side in 0..4 {
+        for k in 0..n {
+            let t = k * 65536 / n
+            let u = game.world.lerp(us[side], us[side + 1], t)
+            let v = game.world.lerp(vs[side], vs[side + 1], t)
+            out.push(local(f.a, game.world.frame_at(f, u, v)))
+        }
+    }
+    out
+}
+
+pub fn Block.of(b: game.world.Blk, f: game.world.Frame) -> Block {
+    let poly = frame_poly(f, b.u0, b.u1, b.v0, b.v1, 12)
+    let box = Box.of(poly)
+    Block { land: b.fill.land, d: b.d.to_f32() / 1024.0, poly, box }
+}
+
+pub fn Road.of(line: Way) -> Road {
+    let runs: Vec<Run> = []
+    let s: f32 = 0.0
+    for k in 1..line.pts.len() {
+        let a = line.pts[k - 1]
+        let dx = line.pts[k].x - a.x
+        let dz = line.pts[k].z - a.z
+        let l = hypot(dx, dz)
+        let m = base.fmax(l, 0.000001)
+        runs.push(Run { a, t: Point { x: dx / m, z: dz / m }, s0: s, l })
+        s += l
+    }
+    Road { kind: line.kind, len: s, runs }
+}
+
+/// A road's line and class; the river is class 0.
+pub struct Way { kind: u32, pts: Vec<Point> }
+
+pub fn Way.of(kind: u32, pts: [game.world.Pt], origin: game.world.Pt) -> Way {
+    Way { kind, pts: [local(origin, p) for p in pts] }
+}
+
+/// Every road that bounds the cell's lots. Its north and east lattice roads
+/// belong to its neighbours, but bound its lots too.
+@overflow(wrap)
+pub fn ways_of(seed: u32, i: u32, j: u32, c: game.world.Cell) -> Vec<Way> {
+    let ways = [Way.of(if l.tag == 3 { 0 } else { l.kind }, l.pts, c.f.a) for l in c.lines]
+    if game.world.has_road(seed, i, j + 1, true) {
+        let pts = game.world.road_pts(seed, i, j + 1, true)
+        ways.push(Way.of(game.world.road_code(i, j + 1, true), pts, c.f.a))
+    }
+    if game.world.has_road(seed, i + 1, j, false) {
+        let pts = game.world.road_pts(seed, i + 1, j, false)
+        ways.push(Way.of(game.world.road_code(i + 1, j, false), pts, c.f.a))
+    }
+    ways
+}
+
+pub fn Cell.of(seed: u32, i: u32, j: u32, c: game.world.Cell) -> Cell {
+    let ways = ways_of(seed, i, j, c)
+    let roads: Grid<Seg> = Grid.new()
+    // A piece's bucket box is padded by the carriageway and 12 m more.
+    for w in ways {
+        for k in 1..w.pts.len() {
+            let a = w.pts[k - 1]
+            let b = w.pts[k]
+            let box = Box.of([a, b])
+            roads.add(box.grown(road_half(w.kind) + 12.0), Seg { a, b, kind: w.kind, box })
+        }
+    }
+    // Main roads first, so shops claim the corners.
+    let streets: Vec<Road> = []
+    for kind in 1..=3u32 {
+        for w in ways {
+            if w.kind == kind { streets.push(Road.of(w)) }
+        }
+    }
+    Cell {
+        key: game.world.hash3(seed, 40, i, j),
+        roads,
+        blocks: [Block.of(b, c.f) for b in c.blocks],
+        streets,
+    }
+}
+
+/// The block a point stands in.
+pub fn Cell.block_at(c: Cell, p: Point) -> Option<u64> {
+    let found: Option<u64> = .None
+    for k in 0..c.blocks.len() {
+        if c.blocks[k].box.has(p) && in_poly(p, c.blocks[k].poly) { found = .Some(k) }
+    }
+    found
+}
+
+// ===========================================================================
+// Placing
+// ===========================================================================
+
+/// A building's use and outline; its first edge faces its street.
+@derive(wire.Wire)
+pub struct Lot { usage: Use, pts: Vec<Point> }
+
+@derive(Copy, Eq, wire.Wire)
+pub enum CourtUse {
+    Alun
+    Pasar
+    Sekolah
+    Gudang
+    Lapangan
+    Masjid
+    Pendopo
+}
+
+/// A yard is only ground: the courts inside it hold the buildings.
+@derive(wire.Wire)
+pub struct Court { usage: CourtUse, yard: bool, pts: Vec<Point> }
+
+@derive(Copy, Eq, wire.Wire)
+pub enum Species {
+    Mangga
+    Beringin
+    Flamboyan
+    Bambu
+}
+
+/// A canopy and its radius.
+@derive(Copy, wire.Wire)
+pub struct Tree { x: f32, z: f32, r: f32, sp: Species }
+
+@derive(Copy, Eq)
+pub enum Ground {
+    Lot
+    Court
+    Green // the yard of an alun-alun, which trees may grow in
+}
+
+pub struct Solid { ground: Ground, pts: Vec<Point>, box: Box }
+
+pub fn Solid.has(s: Solid, p: Point) -> bool { s.box.has(p) && in_poly(p, s.pts) }
+
+/// What stands so far, and the index of what a new lot may not touch.
+pub struct Placed { solids: Grid<Solid>, lots: Vec<Lot>, courts: Vec<Court>, trees: Vec<Tree> }
+
+pub fn Placed.add_court(mut s: Placed, move c: Court) {
+    let box = Box.of(c.pts)
+    let ground: Ground = if c.usage is .Alun { .Green } else { .Court }
+    s.solids.add(box, Solid { ground, pts: c.pts.clone(), box })
+    s.courts.push(move c)
+}
+
+/// Whether a lot keeps its front verge beyond every road's front line, and
+/// 20 m from the river's middle.
+pub fn Cell.clear_of_roads(c: Cell, poly: [Point], box: Box) -> bool {
+    !c.roads.any(box, { road =>
+        let need: f32 = if road.kind == 0 { 20.0 } else { front(road.kind) - 0.6 }
+        // A piece whose box, grown by what the lot needs and a metre more,
+        // misses the lot's box is further than that from the lot, so only the
+        // rest are measured.
+        road.box.grown(need + 1.0).meets(box) && poly_seg(poly, road.a, road.b) < need
+    })
+}
+
+/// Two solids whose boxes stand a metre apart cannot come within the 0.3 m the
+/// overlap test allows: a rectangle's edge normals see at least 0.7 of a gap.
+pub fn Placed.touches(s: Placed, poly: [Point], box: Box) -> bool {
+    s.solids.any(box, { other => other.box.grown(1.0).meets(box) && overlap(other.pts, poly) })
+}
+
+/// A lot stands if it lies inside the cell's blocks, keeps clear of the roads,
+/// and touches nothing placed before it.
+pub fn Placed.place(mut s: Placed, c: Cell, usage: Use, move pts: Vec<Point>) -> bool {
+    for p in pts {
+        if c.block_at(p) is .None { return false }
+    }
+    let box = Box.of(pts)
+    if !c.clear_of_roads(pts, box) || s.touches(pts, box) { return false }
+    s.solids.add(box, Solid { ground: .Lot, pts: pts.clone(), box })
+    s.lots.push(Lot { usage, pts })
+    true
+}
+
+// ===========================================================================
+// Civic courts inside ring blocks
+//
+// A court is town-sized, not block-sized: it sits against the ring lane, and
+// the rest of the inside is kampung. An alun-alun is a field with the masjid
+// on its west, a pendopo north and beringin at its corners; a sekolah is a
+// school beside its own field. Sizes are centimetres in the block's metric
+// frame.
+// ===========================================================================
+
+/// How big a court may grow inside its ring: the long side and the short one.
+pub fn court_size(court: game.world.Civic) -> (u32, u32) {
+    match court {
+        .Alun => (12000, 9500)
+        .Pasar => (8000, 6000)
+        .Sekolah => (9000, 6000)
+        .Gudang => (9000, 6500)
+    }
+}
+
+pub fn court_use(court: game.world.Civic) -> CourtUse {
+    match court {
+        .Alun => .Alun
+        .Pasar => .Pasar
+        .Sekolah => .Sekolah
+        .Gudang => .Gudang
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Rect { u0: u32, u1: u32, v0: u32, v1: u32 }
+
+/// A rectangle of the metric frame as a court's outline, 8 points a side.
+pub fn Court.of(f: game.world.Frame, usage: CourtUse, r: Rect, yard: bool) -> Court {
+    let pts = frame_poly(
+        f,
+        game.world.frac16(r.u0, f.mu),
+        game.world.frac16(r.u1, f.mu),
+        game.world.frac16(r.v0, f.mv),
+        game.world.frac16(r.v1, f.mv),
+        8,
+    )
+    Court { usage, yard, pts }
+}
+
+/// The part of a span a court takes: `most` of it at one end.
+@derive(Copy)
+pub struct Trim { lo: u32, hi: u32 }
+
+@overflow(wrap)
+pub fn Trim.of(lo: u32, hi: u32, most: u32, keep_lo: bool) -> Trim {
+    if hi - lo <= most {
+        Trim { lo, hi }
+    } else if keep_lo {
+        Trim { lo, hi: lo + most }
+    } else {
+        Trim { lo: hi - most, hi }
+    }
+}
+
+/// The field, masjid and pendopo of an alun-alun, and its four beringin.
+@overflow(wrap)
+pub fn Placed.lay_alun(mut s: Placed, f: game.world.Frame, r: Rect) {
+    let field = Rect { u0: r.u0 + 3400, u1: r.u1 - 1600, v0: r.v0 + 1600, v1: r.v1 - 2000 }
+    s.add_court(Court.of(f, .Lapangan, field, false))
+    let mid = r.v0 + r.v1 >> 1
+    let half = std.num.min(1400, (r.v1 - r.v0 >> 1) - 400)
+    let masjid = Rect { u0: r.u0 + 300, u1: r.u0 + 3000, v0: mid - half, v1: mid + half }
+    s.add_court(Court.of(f, .Masjid, masjid, false))
+    let cu = field.u0 + field.u1 >> 1
+    let reach = std.num.min(1000, r.u1 - r.u0 >> 2)
+    let pendopo = Rect { u0: cu - reach, u1: cu + reach, v0: field.v1 + 300, v1: r.v1 - 200 }
+    s.add_court(Court.of(f, .Pendopo, pendopo, false))
+    for v in [field.v0, field.v1] {
+        for u in [field.u0, field.u1] {
+            let at = game.world.frame_at(f, game.world.frac16(u, f.mu), game.world.frac16(v, f.mv))
+            let p = local(f.a, at)
+            s.trees.push(Tree { x: p.x, z: p.z, r: 7.5, sp: .Beringin })
+        }
+    }
+}
+
+/// A school and its field, side by side along the longer way.
+@overflow(wrap)
+pub fn Placed.lay_sekolah(mut s: Placed, f: game.world.Frame, r: Rect) {
+    let school = r
+    let field = r
+    if r.u1 - r.u0 >= r.v1 - r.v0 {
+        school.u1 = r.u0 + (r.u1 - r.u0) * 55 / 100
+        field.u0 = school.u1 + 400
+    } else {
+        school.v1 = r.v0 + (r.v1 - r.v0) * 55 / 100
+        field.v0 = school.v1 + 400
+    }
+    s.add_court(Court.of(f, .Sekolah, school, false))
+    s.add_court(Court.of(f, .Lapangan, field, false))
+}
+
+@overflow(wrap)
+pub fn Placed.lay_courts(mut s: Placed, blocks: [game.world.Blk], key: u32, f: game.world.Frame) {
+    for b in blocks {
+        let .Some(court) = b.fill.court else { continue }
+        // Inside the ring lane's verge.
+        let u0 = b.fill.ring.x0 + 350
+        let u1 = b.fill.ring.x1 - 350
+        let v0 = b.fill.ring.z0 + 350
+        let v1 = b.fill.ring.z1 - 350
+        let (long, short) = court_size(court)
+        let long_u = u1 - u0 >= v1 - v0
+        let u = Trim.of(u0, u1, if long_u { long } else { short }, draw(key, [60, b.u0]) < 0.5)
+        let v = Trim.of(v0, v1, if long_u { short } else { long }, draw(key, [61, b.v0]) < 0.5)
+        let r = Rect { u0: u.lo, u1: u.hi, v0: v.lo, v1: v.hi }
+        s.add_court(Court.of(f, court_use(court), r, court is .Alun | .Sekolah))
+        match court {
+            .Alun => s.lay_alun(f, r)
+            .Sekolah => s.lay_sekolah(f, r)
+            .Pasar | .Gudang => {}
+        }
+    }
+}
+
+// ===========================================================================
+// Lots along every road
+// ===========================================================================
+
+/// A place on the ground and the way it faces along.
+@derive(Copy)
+pub struct Spot { p: Point, t: Point }
+
+/// `along` further on, and `out` to the right of the way it faces.
+pub fn Spot.off(a: Spot, along: f32, out: f32) -> Point {
+    Point { x: a.p.x + a.t.x * along - a.t.z * out, z: a.p.z + a.t.z * along + a.t.x * out }
+}
+
+/// The point a distance s along a road, and the road's direction there.
+pub fn Road.at(road: Road, s: f32) -> Spot {
+    if road.runs.is_empty() { return Spot { p: Point { x: 0.0, z: 0.0 }, t: Point { x: 1.0, z: 0.0 } } }
+    let r = road.runs[road.runs.len() - 1]
+    for k in 1..road.runs.len() {
+        if s <= road.runs[k].s0 + road.runs[k].l {
+            r = road.runs[k]
+            break
+        }
+    }
+    Spot { p: Point { x: r.a.x + r.t.x * (s - r.s0), z: r.a.z + r.t.z * (s - r.s0) }, t: r.t }
+}
+
+/// One side of a road: its place among the cell's streets, and which side,
+/// 1 to the right of travel or -1 to the left.
+@derive(Copy)
+pub struct Side { n: u32, out: f32 }
+
+pub const SIDES: [f32; 2] = [1.0, -1.0]
+
+/// The side as a roll's pick.
+pub fn Side.code(s: Side) -> u32 { if s.out > 0.0 { 1 } else { 0 } }
+
+/// The block beside a point of a road.
+pub fn Cell.beside(c: Cell, road: Road, s: f32, side: Side) -> Option<u64> {
+    let at = road.at(base.fmin(s, road.len))
+    c.block_at(at.off(0.0, (front(road.kind) + 6.0) * side.out))
+}
+
+/// A lot facing the road from `at` on, its frontage and depth rolled from h
+/// and h2; answers its frontage if it stands.
+pub fn Placed.front_lot(
+    mut s: Placed,
+    c: Cell,
+    road: Road,
+    side: Side,
+    at: f32,
+    usage: Use,
+    h: f32,
+    h2: f32,
+) -> Option<f32> {
+    let w = usage.size().width(h)
+    let depth = usage.size().depth(h2)
+    if at + w > road.len - 2.0 { return .None }
+    let a = road.at(at + w / 2.0)
+    let near = front(road.kind) + 0.3
+    let hw = w / 2.0
+    let poly: Vec<Point> = [
+        a.off(-hw, near * side.out),
+        a.off(hw, near * side.out),
+        a.off(hw, (near + depth) * side.out),
+        a.off(-hw, (near + depth) * side.out),
+    ]
+    if s.place(c, usage, move poly) { .Some(w) } else { .None }
+}
+
+/// Civic singles: one roll for every 100 m of a road's side.
+pub fn Placed.lay_civics(mut s: Placed, c: Cell, road: Road, side: Side) {
+    let k: u32 = 0
+    while k.to_f32() * 100.0 < road.len - 40.0 {
+        let s0 = k.to_f32() * 100.0
+        if c.beside(road, s0 + 30.0, side) is .Some(b) {
+            let roll = draw(c.key, [side.n, side.code(), k, 42])
+            // Fields hold fewer.
+            let rare = if c.blocks[b].land is .Sawah | .Kebun { roll * 2.5 } else { roll }
+            if civic_use(road.kind, c.blocks[b].d, rare) is .Some(usage) {
+                let at = s0 + 10.0 + draw(c.key, [side.n, side.code(), k, 43]) * 40.0
+                let h = draw(c.key, [side.n, side.code(), k, 44])
+                let h2 = draw(c.key, [side.n, side.code(), k, 45])
+                let _ = s.front_lot(c, road, side, at, usage, h, h2)
+            }
+        }
+        k += 1
+    }
+}
+
+/// How far along a side the walk is, and how many ruko its row still wants.
+@derive(Copy)
+pub struct Walk { s: f32, row: u32 }
+
+/// Lay one lot at the walk's place and move past it. What does not fit gives
+/// way to a rumah, then now and then to a warung; where nothing stands the
+/// walk moves 3 m on.
+pub fn Placed.lay_lot(
+    mut s: Placed,
+    c: Cell,
+    road: Road,
+    side: Side,
+    mut w: Walk,
+    usage: Use,
+    sawah: bool,
+    key: u32,
+) {
+    // Ruko come in rows of three to nine.
+    let row = if usage is .Ruko && w.row == 0 { 3 + floor(draw(key, [2, 0]) * 7.0) } else { w.row }
+    let laid = s.front_lot(c, road, side, w.s, usage, draw(key, [3, 0]), draw(key, [8, 0]))
+    if laid is .None && !(usage is .Rumah | .Warung) {
+        laid = s.front_lot(c, road, side, w.s, .Rumah, draw(key, [4, 0]), draw(key, [9, 0]))
+    }
+    if laid is .None && draw(key, [7, 0]) < 0.25 {
+        laid = s.front_lot(c, road, side, w.s, .Warung, draw(key, [5, 0]), draw(key, [10, 0]))
+    }
+    match laid {
+        .Some(width) => {
+            let gap = if row > 1 {
+                0.0
+            } else {
+                usage.size().gap + draw(key, [6, 0]) * (if sawah { 6.0 } else { 1.5 })
+            }
+            w.s = w.s + width + gap
+            w.row = if row > 0 { row - 1 } else { 0 }
+        }
+        .None => {
+            w.s += 3.0
+            w.row = 0
+        }
+    }
+}
+
+/// Along one side of a road, lot by lot. Through sawah or kebun it is a ribbon
+/// of houses, 160 m at a time.
+pub fn Placed.lay_side(mut s: Placed, c: Cell, road: Road, side: Side) {
+    let w = Walk { s: 2.0 + draw(c.key, [side.n, side.code(), 1]) * 5.0, row: 0 }
+    let step: u32 = 0
+    while w.s < road.len - 4.0 {
+        step += 1
+        let .Some(b) = c.beside(road, w.s + 4.0, side) else {
+            w.s += 4.0
+            continue
+        }
+        let key = game.world.mix(game.world.mix(game.world.mix(c.key, side.n), side.code()), step)
+        let h = draw(key, [1, 0])
+        let land = c.blocks[b].land
+        if land is .Sawah | .Kebun {
+            let stretch = draw(c.key, [side.n, side.code(), 900, floor(w.s / 160.0)])
+            if stretch > (if land is .Kebun { 0.65 } else { 0.5 }) {
+                w.s += 6.0
+            } else {
+                s.lay_lot(c, road, side, mut w, ribbon_use(h), land is .Sawah, key)
+            }
+        } else {
+            let usage: Use = if w.row > 0 {
+                .Ruko
+            } else if road.kind != 3 {
+                main_use(c.blocks[b].d, h)
+            } else {
+                lokal_use(land, c.blocks[b].d, h)
+            }
+            s.lay_lot(c, road, side, mut w, usage, false, key)
+        }
+    }
+}
+
+// ===========================================================================
+// Back lots
+//
+// Kampung land behind the frontage fills with houses reached by gangs, which
+// the road layer does not draw, on a jittered lattice; each faces the
+// nearest street. A town-core grid holds apartemen, rusun and kantor.
+// ===========================================================================
+
+/// The lattice cells over a box, from 1 km before the cell's corner.
+@derive(Copy)
+pub struct Lattice { x0: u32, z0: u32, x1: u32, z1: u32, step: f32 }
+
+pub fn Lattice.over(b: Box, step: f32) -> Lattice {
+    Lattice {
+        x0: floor((b.x0 + 1000.0) / step),
+        z0: floor((b.z0 + 1000.0) / step),
+        x1: floor((b.x1 + 1000.0) / step),
+        z1: floor((b.z1 + 1000.0) / step),
+        step,
+    }
+}
+
+/// A lattice point, moved up to half of `jitter` each way by two rolls.
+pub fn Lattice.at(l: Lattice, x: u32, z: u32, jitter: f32, hx: f32, hz: f32) -> Point {
+    Point {
+        x: x.to_f32() * l.step - 1000.0 + (hx - 0.5) * jitter,
+        z: z.to_f32() * l.step - 1000.0 + (hz - 0.5) * jitter,
+    }
+}
+
+/// A piece of a street, and its squared distance from the point asked about.
+@derive(Copy)
+pub struct Near { a: Point, b: Point, d: f32 }
+
+/// Nearer, or as near and first by its ends, so that which piece wins does
+/// not depend on the order the buckets are read in.
+pub fn Near.beats(n: Near, best: Near) -> bool {
+    n.d < best.d
+        || n.d == best.d && (before(n.a, best.a) || same(n.a, best.a) && before(n.b, best.b))
+}
+
+pub fn before(p: Point, q: Point) -> bool { p.x < q.x || p.x == q.x && p.z < q.z }
+
+pub fn same(p: Point, q: Point) -> bool { p.x == q.x && p.z == q.z }
+
+/// The nearest street within `reach` of a point; the river is no street.
+pub fn Cell.street_near(c: Cell, p: Point, reach: f32) -> Option<Near> {
+    let best = Near { a: p, b: p, d: reach * reach }
+    let found = false
+    let r = Reach.of(Box.around(p, reach))
+    for z in r.z0..=r.z1 {
+        for x in r.x0..=r.x1 {
+            for k in c.roads.buckets[z * GRID + x] {
+                let road = c.roads.items[k]
+                // Measured only when its box could hold a nearer point.
+                if road.kind == 0 || road.box.gap2(p) > best.d * 1.001 + 0.01 { continue }
+                let n = Near { a: road.a, b: road.b, d: point_seg2(p, road.a, road.b) }
+                if n.beats(best) {
+                    best = n
+                    found = true
+                }
+            }
+        }
+    }
+    if found { .Some(best) } else { .None }
+}
+
+pub fn Placed.lay_back(mut s: Placed, c: Cell, b: Block) {
+    if b.land is .Sawah | .Kebun { return }
+    let core = b.core()
+    let keep: f32 = if b.land is .Shops { 0.6 } else if core { 0.5 } else { 0.88 }
+    let l = Lattice.over(b.box, if core { 26.0 } else { 11.0 })
+    for z in l.z0..=l.z1 {
+        for x in l.x0..=l.x1 {
+            let h = draw(c.key, [70, x, z])
+            if h >= keep { continue }
+            let p = l.at(x, z, 3.0, draw(c.key, [71, x, z]), draw(c.key, [72, x, z]))
+            if !in_poly(p, b.poly) { continue }
+            // Every piece within 30 m is in the buckets of the near look, so a
+            // street found there needs no wider one.
+            let street = c.street_near(p, 30.0)
+            if street is .None { street = c.street_near(p, 70.0) }
+            let .Some(street) = street else { continue }
+            let dx = street.b.x - street.a.x
+            let dz = street.b.z - street.a.z
+            let m = base.fmax(hypot(dx, dz), 0.000001)
+            let at = Spot { p, t: Point { x: dx / m, z: dz / m } }
+            let h2 = draw(c.key, [73, x, z])
+            let usage = back_use(core, b.d, h2)
+            let shrink: f32 = if core { 1.0 } else { 0.85 }
+            let hw = usage.size().width(h * 0.8) * shrink / 2.0
+            let hd = usage.size().depth(h2) * shrink / 2.0
+            let _ = s.place(
+                c,
+                usage,
+                [at.off(-hw, -hd), at.off(hw, -hd), at.off(hw, hd), at.off(-hw, hd)],
+            )
+        }
+    }
+}
+
+// ===========================================================================
+// Trees
+//
+// Big round canopies only: mangga mostly, flamboyan on main roads, beringin
+// now and then, bambu along the river. No palms.
+// ===========================================================================
+
+/// Whether p stands at least `need` beyond every carriageway, looking `reach`
+/// past it. A piece whose box, grown by its half width, the need and a metre,
+/// misses p is further than that, and is not measured.
+pub fn Cell.road_clear(c: Cell, p: Point, reach: f32, need: f32) -> bool {
+    !c.roads.any(Box.around(p, reach + 16.0), { road =>
+        let half = road_half(road.kind)
+        road.box.grown(half + need + 1.0).has(p)
+            && point_seg2(p, road.a, road.b).sqrt() - half < need
+    })
+}
+
+/// Whether the river is within 32 m of a point.
+pub fn Cell.river_near(c: Cell, p: Point) -> bool {
+    c.roads.any(Box.around(p, 30.0), { road =>
+        road.kind == 0 && road.box.grown(33.0).has(p) && point_seg2(p, road.a, road.b) < 1024.0
+    })
+}
+
+/// Street trees on the verge of a main road's side.
+pub fn Placed.plant_verge(mut s: Placed, c: Cell, road: Road, side: Side) {
+    for k in 0..floor(road.len / 11.0) + 1 {
+        let at = 6.0 + k.to_f32() * 11.0
+        let h = draw(c.key, [side.n, side.code(), 5000, k])
+        if at >= road.len - 6.0 || h < 0.2 { continue }
+        let q = road.at(at).off(0.0, (road_half(road.kind) + 1.6) * side.out)
+        if c.block_at(q) is .None || !c.road_clear(q, 0.0, 1.2) { continue }
+        if (s.solids.any(Box.around(q, 1.0)) { x => x.ground is .Court && x.has(q) }) { continue }
+        let sp: Species = if h > 0.88 { .Flamboyan } else { .Mangga }
+        s.trees.push(Tree { x: q.x, z: q.z, r: lerp(3.0, 4.5, h), sp })
+    }
+}
+
+/// Whether a sawah's tree stands: often by a lot, else only in a clump.
+pub fn Placed.sawah_keeps(s: Placed, c: Cell, q: Point, h: f32) -> bool {
+    if h >= 0.85 { return false }
+    let near = Box.around(q, 14.0)
+    if (s.solids.any(near) { x => x.ground is .Lot && x.box.meets(near) }) { return h < 0.8 }
+    draw(c.key, [53, floor((q.x + 1000.0) / 70.0), floor((q.z + 1000.0) / 70.0)]) < 0.14
+}
+
+/// Trees on the rest of a block's land, on a jittered lattice.
+pub fn Placed.plant_block(mut s: Placed, c: Cell, b: Block) {
+    let l = Lattice.over(b.box, if b.land is .Kebun { 6.5 } else { 7.0 })
+    let keep: f32 = match b.land {
+        .Kebun => 0.92
+        .Shops => 0.55
+        _ => if b.core() { 0.2 } else { 0.8 }
+    }
+    for z in l.z0..=l.z1 {
+        for x in l.x0..=l.x1 {
+            let hx = draw(c.key, [50, x, z])
+            let hz = draw(c.key, [51, x, z])
+            let q = Point {
+                x: x.to_f32() * l.step - 1000.0 + (hx - 0.5) * l.step * 0.8,
+                z: z.to_f32() * l.step - 1000.0 + (hz - 0.5) * l.step * 0.8,
+            }
+            if !in_poly(q, b.poly) { continue }
+            let r = lerp(3.0, 5.8, draw(c.key, [52, x, z]))
+            if !c.road_clear(q, r, r * 0.5 + 1.0) { continue }
+            if (s.solids.any(Box.around(q, 1.0)) { x => !(x.ground is .Green) && x.has(q) }) { continue }
+            let h = draw(c.key, [54, x, z])
+            let roll = draw(c.key, [55, x, z])
+            let sawah = b.land is .Sawah
+            // Bambu only grows by the river, outside kebun, on a low roll. The
+            // river matters nowhere else but in sawah, so it is looked for
+            // only then.
+            let river = (sawah || h < keep && !(b.land is .Kebun) && roll < 0.6) && c.river_near(q)
+            let stands = if !sawah {
+                h < keep
+            } else if river {
+                h < 0.6
+            } else {
+                s.sawah_keeps(c, q, h)
+            }
+            if !stands { continue }
+            let sp: Species = if river && roll < 0.6 {
+                .Bambu
+            } else if roll < 0.04 {
+                .Beringin
+            } else if roll < 0.1 {
+                .Flamboyan
+            } else {
+                .Mangga
+            }
+            let crown = match sp {
+                .Beringin => r + 2.5
+                .Bambu => r * 0.7
+                .Flamboyan | .Mangga => r
+            }
+            s.trees.push(Tree { x: q.x, z: q.z, r: crown, sp })
+        }
+    }
+}
+
+// ===========================================================================
+// One cell's parcels
+// ===========================================================================
+
+/// Everything is metres from the cell's first corner, which is (ox, oz) in
+/// world centimetres.
+pub struct Plan { ox: u32, oz: u32, lots: Vec<Lot>, courts: Vec<Court>, trees: Vec<Tree> }
+
+pub fn plan_of(seed: u32, i: u32, j: u32, cell: game.world.Cell) -> Plan {
+    let c = Cell.of(seed, i, j, cell)
+    let s = Placed { solids: Grid.new(), lots: [], courts: [], trees: [] }
+    s.lay_courts(cell.blocks, c.key, cell.f)
+    for n in 0..c.streets.len().to_u32() {
+        for out in SIDES { s.lay_civics(c, c.streets[n], Side { n, out }) }
+    }
+    for n in 0..c.streets.len().to_u32() {
+        for out in SIDES { s.lay_side(c, c.streets[n], Side { n, out }) }
+    }
+    for b in c.blocks { s.lay_back(c, b) }
+    for n in 0..c.streets.len().to_u32() {
+        if c.streets[n].kind == 3 { continue }
+        for out in SIDES { s.plant_verge(c, c.streets[n], Side { n, out }) }
+    }
+    for b in c.blocks { s.plant_block(c, b) }
+    Plan { ox: cell.f.a.x, oz: cell.f.a.z, lots: s.lots, courts: s.courts, trees: s.trees }
+}

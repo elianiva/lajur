@@ -1,0 +1,188 @@
+// The town, for the page that draws it. Answers follow the rules in
+// `page.blood`; a direction is 0 north, 1 east, 2 south, 3 west.
+namespace page
+
+/// Every direction by its code.
+const DIRS: [game.town.streets.Dir; 4] = [.North, .East, .South, .West]
+
+// ---- The lattice and its streets ------------------------------------------
+
+@derive(wire.Wire)
+priv struct Constants {
+    seed: u32,
+    cols: u32,
+    rows: u32,
+    pitch: u32,
+    margin: u32,
+    pavement: u32,
+    river_gap: u32, // the column the river runs after
+    cut_steps: u32, // the steps a cut is drawn in
+}
+
+@export("town_constants")
+pub fn town_constants(mut out: [u32]) -> u32 {
+    let c = Constants {
+        seed: game.town.lattice.SEED_OF_TOWN,
+        cols: game.town.lattice.COLS,
+        rows: game.town.lattice.ROWS,
+        pitch: game.town.lattice.PITCH_CM,
+        margin: game.town.lattice.MARGIN_CM,
+        pavement: game.town.blocks.PAVEMENT_CM,
+        river_gap: game.town.lattice.RIVER_GAP,
+        cut_steps: game.town.split.CUT_STEPS,
+    }
+    give(c, mut out)
+}
+
+@export("town_bridge")
+pub fn town_bridge(j: u32) -> bool { game.town.lattice.bridge(j) }
+
+@export("town_site")
+pub fn town_site(i: u32, j: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.lattice.site(i, j, seed), mut out)
+}
+
+@export("town_has")
+pub fn town_has(i: u32, j: u32, dir: u32) -> bool { game.town.streets.has(i, j, DIRS[dir]) }
+
+@export("town_samples")
+pub fn town_samples(i: u32, j: u32, dir: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.streets.samples(i, j, DIRS[dir], seed), mut out)
+}
+
+// ---- Junctions ------------------------------------------------------------
+
+/// 0 lights, 1 a roundabout, 2 neither.
+@export("town_control")
+pub fn town_control(i: u32, j: u32) -> u32 { game.town.junction.control(i, j).tag().to_u32() }
+
+/// 0 four equal roads, 1 four with a main one, 2 a straight T, 3 a skew T, 4 a
+/// bend.
+@export("town_shape")
+pub fn town_shape(i: u32, j: u32, seed: u32) -> u32 { game.town.junction.shape(i, j, seed).tag().to_u32() }
+
+@export("town_approaches")
+pub fn town_approaches(i: u32, j: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.junction.approaches(i, j, seed), mut out)
+}
+
+@export("town_junction_radius")
+pub fn town_junction_radius(i: u32, j: u32, seed: u32) -> u32 {
+    game.town.junction.junction_radius_cm(i, j, seed)
+}
+
+@export("town_mouth")
+pub fn town_mouth(i: u32, j: u32, dir: u32, seed: u32) -> u32 {
+    game.town.junction.mouth_cm(i, j, DIRS[dir], seed)
+}
+
+@export("town_mouth_side")
+pub fn town_mouth_side(i: u32, j: u32, dir: u32, left: bool, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.pavement.mouth_side(i, j, DIRS[dir], left, seed), mut out)
+}
+
+@export("town_mouth_mid")
+pub fn town_mouth_mid(i: u32, j: u32, dir: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.pavement.mouth_mid(i, j, DIRS[dir], seed), mut out)
+}
+
+@export("town_corner_between")
+pub fn town_corner_between(i: u32, j: u32, a: u32, b: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.pavement.corner_between(i, j, DIRS[a], DIRS[b], seed), mut out)
+}
+
+// ---- Blocks and lots ------------------------------------------------------
+
+@export("town_block_exists")
+pub fn town_block_exists(i: u32, j: u32) -> bool { game.town.blocks.block_exists(i, j) }
+
+@export("town_rings_in")
+pub fn town_rings_in(i: u32, j: u32, seed: u32) -> u32 { game.town.blocks.rings_in(i, j, seed) }
+
+@export("town_lots_on")
+pub fn town_lots_on(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    game.town.blocks.lots_on(i, j, side, ring, seed)
+}
+
+@export("town_lot_at")
+pub fn town_lot_at(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.blocks.lot_at(i, j, side, ring, t, seed), mut out)
+}
+
+@export("town_lot_built")
+pub fn town_lot_built(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32) -> bool {
+    game.town.split.lot_built(i, j, side, ring, t, seed)
+}
+
+@export("town_core_lots_w")
+pub fn town_core_lots_w(i: u32, j: u32, seed: u32) -> u32 { game.town.blocks.core_lots_w(i, j, seed) }
+
+@export("town_core_lots_d")
+pub fn town_core_lots_d(i: u32, j: u32, seed: u32) -> u32 { game.town.blocks.core_lots_d(i, j, seed) }
+
+@export("town_core_at")
+pub fn town_core_at(i: u32, j: u32, u: u32, v: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.blocks.core_at(i, j, u, v, seed), mut out)
+}
+
+@export("town_core_open")
+pub fn town_core_open(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    game.town.blocks.core_open(i, j, a, b, seed)
+}
+
+@export("town_core_lot_at")
+pub fn town_core_lot_at(i: u32, j: u32, a: u32, b: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.blocks.core_lot_at(i, j, a, b, seed), mut out)
+}
+
+@export("town_core_lot_built")
+pub fn town_core_lot_built(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    game.town.split.core_lot_built(i, j, a, b, seed)
+}
+
+// ---- Props and trees ------------------------------------------------------
+
+@export("town_prop_at")
+pub fn town_prop_at(i: u32, j: u32, side: u32, t: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.pavement.prop_at(i, j, side, t, seed), mut out)
+}
+
+@export("town_prop_built")
+pub fn town_prop_built(i: u32, j: u32, side: u32, t: u32, seed: u32) -> bool {
+    game.town.split.prop_built(i, j, side, t, seed)
+}
+
+@export("town_core_tree")
+pub fn town_core_tree(i: u32, j: u32, a: u32, b: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.pavement.core_tree(i, j, a, b, seed), mut out)
+}
+
+@export("town_core_tree_built")
+pub fn town_core_tree_built(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    game.town.split.core_tree_built(i, j, a, b, seed)
+}
+
+// ---- The cuts inside a block ----------------------------------------------
+
+/// What the cut at path p is: 0 none, 1 a lokal street, 2 a gang, 3 a stub.
+@export("town_split_code")
+pub fn town_split_code(i: u32, j: u32, p: u32, seed: u32) -> u32 {
+    game.town.split.split_code(i, j, p, seed)
+}
+
+@export("town_split_point")
+pub fn town_split_point(i: u32, j: u32, p: u32, k: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.split.split_point(i, j, p, k, seed), mut out)
+}
+
+/// The part of the block's frame the cut at path p divides, in 1024ths.
+@export("town_rect")
+pub fn town_rect(i: u32, j: u32, p: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.split.rect_of(i, j, p, seed), mut out)
+}
+
+/// A point of the block's frame, in 1024ths, on the ground.
+@export("town_patch")
+pub fn town_patch(i: u32, j: u32, u: u32, v: u32, seed: u32, mut out: [u32]) -> u32 {
+    give(game.town.split.patch(i, j, u, v, seed), mut out)
+}

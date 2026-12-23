@@ -1,0 +1,80 @@
+// lajur — PP 30/2021: traffic impact analysis, terminals, and the papers an
+// operator must carry. The rest of the regulation governs permits; this module
+// keeps the parts that bind a road user or an operator.
+namespace law.service
+
+/// Pasal 2 and 3: three kinds of development trigger a traffic impact analysis.
+@derive(Copy, Eq)
+pub enum Development {
+    ActivityCentre
+    Settlement
+    Infrastructure
+}
+
+/// Pasal 7: approval comes from the authority that owns the road.
+@derive(Copy, Eq)
+pub enum Authority {
+    Minister
+    Governor
+    Regent
+}
+
+pub fn approval_authority(road_is_national: bool, road_is_provincial: bool) -> Authority {
+    if road_is_national { .Minister } else if road_is_provincial { .Governor } else { .Regent }
+}
+
+/// Pasal 5: the developer pays for the analysis, and the scale of the trip
+/// generation decides whether a full document is required.
+pub const ANALYSIS_IS_DEVELOPER_DUTY: bool = true
+
+pub fn needs_full_document(high_impact: bool) -> bool { high_impact }
+
+/// Pasal 15: a written warning is issued three times, thirty calendar days each,
+/// before the next administrative sanction.
+pub const WARNINGS: u32 = 3
+pub const WARNING_DAYS: u32 = 30
+
+/// Pasal 41: a terminal is trialled and socialised at least one month before it
+/// is declared open.
+pub const TERMINAL_TRIAL_MONTHS: u32 = 1
+
+/// UU 22/2009 Pasal 166: the papers a public transport operator carries.
+@derive(Copy, Eq)
+pub enum Paper {
+    Ticket
+    BaggageTag
+    Manifest
+    CarriageAgreement
+}
+
+/// UU 22/2009 Pasal 36: a route operator calls at the terminal named in the
+/// permit unless the permit says otherwise.
+pub fn terminal_on_route(permit_excuses: bool) -> bool { !permit_excuses }
+
+/// UU 22/2009 Pasal 189 and 237: insurance covers passengers, goods, third
+/// parties, and the crew.
+pub const INSURANCE_COVER_COUNT: u32 = 4
+
+pub fn same_authority(a: Authority, b: Authority) -> bool {
+    match a {
+        .Minister => b is .Minister
+        .Governor => b is .Governor
+        .Regent => b is .Regent
+    }
+}
+
+pub fn count_development(xs: [Development]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_paper(xs: [Paper]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn development_count() -> u32 {
+    count_development([.ActivityCentre, .Settlement, .Infrastructure])
+}
+
+pub fn passenger_paper_count() -> u32 { count_paper([.Ticket, .BaggageTag, .Manifest]) }
+
+pub fn goods_paper_count() -> u32 { count_paper([.CarriageAgreement, .Manifest]) }

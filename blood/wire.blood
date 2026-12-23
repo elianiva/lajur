@@ -1,0 +1,63 @@
+// The words the model hands the page.
+//
+// A number is itself, a metre is the bits of its f32, a bool is 0 or 1, and an
+// enum is its variant's place in the declaration. A list is its length, then
+// its items. A struct is its fields in order, so the declaration of a struct
+// that derives `Wire` is the layout the page reads.
+namespace wire
+
+@deriver(derive_wire)
+pub trait Wire {
+    fn put(x: Self, mut w: Vec<u32>)
+}
+
+impl Wire for u32 {
+    fn put(x: u32, mut w: Vec<u32>) { w.push(x) }
+}
+
+impl Wire for f32 {
+    fn put(x: f32, mut w: Vec<u32>) { w.push(x.to_bits()) }
+}
+
+impl Wire for bool {
+    fn put(x: bool, mut w: Vec<u32>) { w.push(base.bit(x)) }
+}
+
+impl<T: Wire> Wire for Vec<T> {
+    fn put(x: Vec<T>, mut w: Vec<u32>) {
+        w.push(x.len().to_u32())
+        for item in x { Wire.put(item, mut w) }
+    }
+}
+
+pub fn derive_wire(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let x = std.meta.param(mut b, 0)
+    let w = std.meta.param(mut b, 1)
+    let wire = s.trait_def
+    let body = match std.meta.def_info(s, s.target).shape {
+        .Struct { fields, .. } => {
+            let puts: Vec<std.meta.Expr> = []
+            for f in fields {
+                let field = std.meta.field_expr(mut b, x, f.name)
+                puts.push(quote { $wire.put($field, mut $w) })
+            }
+            quote { ..$puts; }
+        }
+        .Enum { linear: false, variants } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            for i in 0..variants.len() {
+                let v = variants[i]
+                if v.fields.len() != 0 {
+                    fail std.meta.Refused { field: v.name.clone(), reason: "Wire expects variants without fields" }
+                }
+                let pat = std.meta.variant_bind_pat(mut b, s.target, v.name, "", [])
+                let code = std.meta.push_expr(mut b, .Lit { lit: .U32 { value: i.to_u32() } })
+                arms.push(std.meta.arm(mut b, pat, code))
+            }
+            quote { $wire.put(match $x { ..$arms }, mut $w) }
+        }
+        _ => fail std.meta.Refused { field: "", reason: "Wire expects a struct or an enum" }
+    }
+    std.meta.emit_one(b, "put", .Default, body)
+}

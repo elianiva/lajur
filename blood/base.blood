@@ -1,0 +1,41 @@
+// What the model needs beyond `std`: division that answers zero for a zero
+// divisor, so no input can stop a drive, and reads past the end of a list.
+namespace base
+
+/// The element at `i`, or `fallback` past the end.
+pub fn at_or<T: std.Clone>(xs: [T], i: u32, move fallback: T) -> T {
+    if i < xs.len() { xs[i.to_u64()].clone() } else { fallback }
+}
+
+pub fn last_or<T: std.Clone>(xs: [T], move fallback: T) -> T {
+    if xs.is_empty() { fallback } else { xs[xs.len() - 1].clone() }
+}
+
+/// `a / b`, and 0 when `b` is 0.
+pub fn div(a: u32, b: u32) -> u32 { if b == 0 { 0 } else { a / b } }
+
+/// `a % b`, and `a` when `b` is 0.
+pub fn rem(a: u32, b: u32) -> u32 { if b == 0 { a } else { a % b } }
+
+/// The highest set bit's place, and 0 for 0.
+pub fn log2(n: u32) -> u32 {
+    let k: u32 = 0
+    while n >> k > 1 { k += 1 }
+    k
+}
+
+/// The integer square root. Newton's method from the first power of two at or
+/// above the root reaches it in six steps for any 32-bit number.
+@overflow(wrap)
+pub fn sqrt(n: u32) -> u32 {
+    let x = std.num.min(1 << (log2(n) + 2 >> 1), 65535)
+    for _ in 0..6 { x = std.num.min(x, x + n / std.num.max(x, 1) >> 1) }
+    x
+}
+
+pub fn fmin(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+
+pub fn fmax(a: f32, b: f32) -> f32 { if a < b { b } else { a } }
+
+/// 1 for true.
+pub fn bit(b: bool) -> u32 { if b { 1 } else { 0 } }

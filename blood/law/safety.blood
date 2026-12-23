@@ -1,0 +1,95 @@
+// lajur — PP 37/2017: the safety plans, the five pillars, and the safety
+// management system a public transport company must run.
+namespace law.safety
+
+/// Pasal 4 ayat (1): the five pillars of the national road safety programme.
+@derive(Copy, Eq)
+pub enum Pillar {
+    System
+    Road
+    Vehicle
+    User
+    Care
+}
+
+/// Pasal 3 ayat (2) and 6 ayat (2): a national plan runs twenty years.
+pub const PLAN_YEARS: u32 = 20
+
+/// Pasal 6 ayat (3): it is evaluated every five years.
+pub const PLAN_REVIEW_YEARS: u32 = 5
+
+/// Pasal 9 ayat (4) and 10 ayat (4): a ministry or regional action plan runs five
+/// years and is reviewed every year.
+pub const ACTION_PLAN_YEARS: u32 = 5
+pub const ACTION_PLAN_REVIEW_YEARS: u32 = 1
+
+/// Pasal 12 ayat (4): implementation is evaluated every three months.
+pub const IMPLEMENTATION_REVIEW_MONTHS: u32 = 3
+
+/// Pasal 16 ayat (1): the ten elements of a company safety management system.
+@derive(Copy, Eq)
+pub enum Element {
+    Commitment
+    Organisation
+    Hazard
+    Facility
+    Documentation
+    Competence
+    Emergency
+    Reporting
+    Monitoring
+    Performance
+}
+
+/// Pasal 28 ayat (1): the system is in place within three months of the permit.
+pub const SYSTEM_DEADLINE_MONTHS: u32 = 3
+
+/// Pasal 25: monitoring and review run every three months.
+pub const REVIEW_INTERVAL_MONTHS: u32 = 3
+
+/// Pasal 26 ayat (1): two ratios measure safety, accidents per vehicle kilometre
+/// and victims per accident.
+pub const PERFORMANCE_RATIOS: u32 = 2
+
+/// Pasal 14 ayat (1) to (5): five kinds of direct action carry the plan.
+@derive(Copy, Eq)
+pub enum Action {
+    RoadFitness
+    VehicleSafety
+    DriverCompetence
+    Enforcement
+    VictimCare
+}
+
+pub fn count_pillar(xs: [Pillar]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_element(xs: [Element]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_action(xs: [Action]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn pillar_count() -> u32 { count_pillar([.System, .Road, .Vehicle, .User, .Care]) }
+
+pub fn element_count() -> u32 {
+    count_element([
+        .Commitment,
+        .Organisation,
+        .Hazard,
+        .Facility,
+        .Documentation,
+        .Competence,
+        .Emergency,
+        .Reporting,
+        .Monitoring,
+        .Performance,
+    ])
+}
+
+pub fn action_count() -> u32 {
+    count_action([.RoadFitness, .VehicleSafety, .DriverCompetence, .Enforcement, .VictimCare])
+}

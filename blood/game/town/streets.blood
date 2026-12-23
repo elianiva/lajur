@@ -1,0 +1,333 @@
+// lajur — the town: The curves: the street between two junctions, and its branches.
+// `page/town.blood` names the town's functions for the page.
+namespace game.town.streets
+
+// ===========================================================================
+// Curvature, from three numbers
+//
+// A cell of the wave spans `cells` blocks and swings by twice the amplitude,
+// so its second difference per block is at most 48 * amplitude / cells ^ 2
+// (the ease curve peaks at 6, and the block is 2 / cells of a half cell). The
+// heading a node turns by is that second difference spread over one pitch, and
+// the radius follows from the heading, so the whole town's tightest bend comes
+// out of the three numbers above.
+// ===========================================================================
+
+/// The heading a node may turn by, in thousandths of a radian: the second
+/// difference spread over one pitch.
+@overflow(wrap)
+pub fn turn_milli() -> u32 {
+    base.div(
+                48 * game.town.lattice.AMP_CM,
+                game.town.lattice.CELLS * game.town.lattice.CELLS,
+            )
+            * 1000
+        / game.town.lattice.PITCH_CM
+}
+
+@overflow(wrap)
+pub fn radius_floor_cm() -> u32 { base.div(game.town.lattice.PITCH_CM * 1000, turn_milli()) }
+
+/// The furthest a node can move from its neighbour: the ease curve peaks at
+/// 1.5, so a block spans one block plus or minus six amplitudes over a cell.
+@overflow(wrap)
+pub fn swing_cm() -> u32 { 6 * game.town.lattice.AMP_CM / game.town.lattice.CELLS }
+
+/// The closest two neighbouring nodes can come, and so the narrowest a block can
+/// get. Positive means no row ever folds.
+@overflow(wrap)
+pub fn edge_cm() -> u32 { game.town.lattice.PITCH_CM - swing_cm() }
+
+// ===========================================================================
+// Branches
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire, std.Variants)
+pub enum Dir {
+    North
+    East
+    South
+    West
+}
+
+/// The branch on a driver's left, for Pasal 113 ayat (1) huruf c and d. Traffic
+/// keeps left, so a driver heading north finds the west branch on their left.
+pub fn left_of(d: Dir) -> Dir {
+    match d {
+        .North => .West
+        .West => .South
+        .South => .East
+        .East => .North
+    }
+}
+
+/// A local street sometimes stops short, and the junction it would have made
+/// becomes a T. The pattern is fixed rather than seeded: the skeleton of the
+/// town is authored, and the seed moves it rather than rerouting it. Only east
+/// links go, so no node can lose more than two branches and keep none.
+@overflow(wrap)
+pub fn cut(i: u32, j: u32) -> bool { !game.town.lattice.major_row(j) && (i * 3 + j * 5) % 13 == 0 }
+
+@overflow(wrap)
+pub fn has(i: u32, j: u32, d: Dir) -> bool {
+    match d {
+        .North => 0 < j
+        .South => j < game.town.lattice.ROWS - 1
+        .West => {
+            0 < i && (i - 1 != game.town.lattice.RIVER_GAP || game.town.lattice.bridge(j))
+        }
+        .East => {
+            i < game.town.lattice.COLS - 1
+                && !cut(i, j)
+                && (i != game.town.lattice.RIVER_GAP || game.town.lattice.bridge(j))
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn end_of(i: u32, j: u32, d: Dir, seed: u32) -> game.town.lattice.Pt {
+    match d {
+        .North => game.town.lattice.site(i, j - 1, seed)
+        .South => game.town.lattice.site(i, j + 1, seed)
+        .East => game.town.lattice.site(i + 1, j, seed)
+        .West => game.town.lattice.site(i - 1, j, seed)
+    }
+}
+
+// ===========================================================================
+// The street between two junctions
+//
+// A Catmull-Rom spline through the nodes: a segment's handles point a sixth of
+// the way to the neighbour beyond each end, so the tangent is continuous at
+// every junction and a row reads as one road, not a run of chords.
+// ===========================================================================
+
+/// A difference in centimetres, for the curve. `diff` answers metres, which is
+/// what the angle tests want; a curve wants the centimetres.
+@overflow(wrap)
+pub fn gap_cm(near: u32, far: u32) -> game.town.lattice.Signed {
+    let raw = far - near
+    let down = raw > 2147483647
+    game.town.lattice.Signed { size: if down { 0 - raw } else { raw }, down }
+}
+
+/// A point a fraction `t` of the way from a to b, in thousand-and-twenty-fourths.
+@overflow(wrap)
+pub fn lerp(a: u32, b: u32, t: u32) -> u32 {
+    let d = gap_cm(a, b)
+    game.town.lattice.place(a, d.size * t >> 10, d.down)
+}
+
+pub fn sixth(a: u32, b: u32) -> game.town.lattice.Signed {
+    let d = gap_cm(a, b)
+    game.town.lattice.Signed { size: d.size / 6, down: d.down }
+}
+
+@overflow(wrap)
+pub fn minus_one(k: u32) -> u32 { k - std.num.min(k, 1) }
+
+@overflow(wrap)
+pub fn minus_two(k: u32) -> u32 { k - std.num.min(k, 2) }
+
+@overflow(wrap)
+pub fn plus_one(k: u32, limit: u32) -> u32 { std.num.min(k + 1, limit) }
+
+@overflow(wrap)
+pub fn plus_two(k: u32, limit: u32) -> u32 { std.num.min(k + 2, limit) }
+
+/// The node one step behind the start of a link.
+@overflow(wrap)
+pub fn behind(i: u32, j: u32, d: Dir, seed: u32) -> game.town.lattice.Pt {
+    match d {
+        .East => game.town.lattice.site(minus_one(i), j, seed)
+        .West => game.town.lattice.site(
+            plus_one(i, game.town.lattice.COLS - 1),
+            j,
+            seed,
+        )
+        .South => game.town.lattice.site(i, minus_one(j), seed)
+        .North => game.town.lattice.site(
+            i,
+            plus_one(j, game.town.lattice.ROWS - 1),
+            seed,
+        )
+    }
+}
+
+/// The node one step beyond the end of a link.
+@overflow(wrap)
+pub fn onward(i: u32, j: u32, d: Dir, seed: u32) -> game.town.lattice.Pt {
+    match d {
+        .East => game.town.lattice.site(
+            plus_two(i, game.town.lattice.COLS - 1),
+            j,
+            seed,
+        )
+        .West => game.town.lattice.site(minus_two(i), j, seed)
+        .South => game.town.lattice.site(
+            i,
+            plus_two(j, game.town.lattice.ROWS - 1),
+            seed,
+        )
+        .North => game.town.lattice.site(i, minus_two(j), seed)
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Curve {
+    start: game.town.lattice.Pt,
+    out: game.town.lattice.Pt,
+    back: game.town.lattice.Pt,
+    end: game.town.lattice.Pt,
+}
+
+pub fn curve_of(i: u32, j: u32, d: Dir, seed: u32) -> Curve {
+    let p0 = behind(i, j, d, seed)
+    let p1 = game.town.lattice.site(i, j, seed)
+    let p2 = end_of(i, j, d, seed)
+    let p3 = onward(i, j, d, seed)
+    let dx = sixth(p0.x, p2.x)
+    let dz = sixth(p0.z, p2.z)
+    let dx2 = sixth(p1.x, p3.x)
+    let dz2 = sixth(p1.z, p3.z)
+    Curve {
+        start: p1,
+        out: game.town.lattice.Pt {
+            x: game.town.lattice.place(p1.x, dx.size, dx.down),
+            z: game.town.lattice.place(p1.z, dz.size, dz.down),
+        },
+        back: game.town.lattice.Pt {
+            x: game.town.lattice.place(p2.x, dx2.size, !dx2.down),
+            z: game.town.lattice.place(p2.z, dz2.size, !dz2.down),
+        },
+        end: p2,
+    }
+}
+
+pub fn at(c: Curve, t: u32) -> game.town.lattice.Pt {
+    let abx = lerp(c.start.x, c.out.x, t)
+    let abz = lerp(c.start.z, c.out.z, t)
+    let bcx = lerp(c.out.x, c.back.x, t)
+    let bcz = lerp(c.out.z, c.back.z, t)
+    let cex = lerp(c.back.x, c.end.x, t)
+    let cez = lerp(c.back.z, c.end.z, t)
+    let abcx = lerp(abx, bcx, t)
+    let abcz = lerp(abz, bcz, t)
+    let bcex = lerp(bcx, cex, t)
+    let bcez = lerp(bcz, cez, t)
+    game.town.lattice.Pt { x: lerp(abcx, bcex, t), z: lerp(abcz, bcez, t) }
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Sample { x: u32, z: u32, dx: game.town.lattice.Signed, dz: game.town.lattice.Signed }
+
+/// How many steps a street is drawn in: eight, one every nine metres.
+pub const MEASURES: u32 = 8
+
+/// The way forward: the step to the next sample, or to this one from the last at
+/// the end of the street.
+pub fn carry(
+    forward: game.town.lattice.Signed,
+    backward: game.town.lattice.Signed,
+) -> game.town.lattice.Signed {
+    if forward.size == 0 {
+        game.town.lattice.Signed { size: backward.size, down: !backward.down }
+    } else {
+        forward
+    }
+}
+
+/// The point, and the way it heads: forward from the last sample to the next.
+pub fn sample_of(
+    here: game.town.lattice.Pt,
+    back: game.town.lattice.Pt,
+    there: game.town.lattice.Pt,
+) -> Sample {
+    Sample {
+        x: here.x,
+        z: here.z,
+        dx: carry(gap_cm(here.x, there.x), gap_cm(here.x, back.x)),
+        dz: carry(gap_cm(here.z, there.z), gap_cm(here.z, back.z)),
+    }
+}
+
+/// One point on a street, and the way it is heading: `k` from 0 to `measures`.
+@overflow(wrap)
+pub fn sample_at(i: u32, j: u32, d: Dir, k: u32, seed: u32) -> Sample {
+    let c = curve_of(i, j, d, seed)
+    let step = 1024 / MEASURES
+    let t = k * 1024 / MEASURES
+    let lo = if k == 0 { 0 } else { t - step }
+    let hi = if k == MEASURES { t } else { t + step }
+    sample_of(at(c, t), at(c, lo), at(c, hi))
+}
+
+pub fn samples(i: u32, j: u32, d: Dir, seed: u32) -> Vec<Sample> {
+    let out: Vec<Sample> = []
+    for k in 0..=MEASURES { out.push(sample_at(i, j, d, k, seed)) }
+    out
+}
+
+/// Every sample of a street falls inside the canvas.
+pub fn sample_inside(s: Sample) -> bool { s.x <= 90000 && s.z <= 90000 }
+
+pub fn sample_count(xs: [Sample]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn samples_inside(xs: [Sample]) -> bool {
+    for h in xs {
+        if !sample_inside(h) { return false }
+    }
+    true
+}
+
+@overflow(wrap)
+pub fn branches(i: u32, j: u32) -> u32 {
+    base.bit(has(i, j, .North))
+        + base.bit(has(i, j, .East))
+        + base.bit(has(i, j, .South))
+        + base.bit(has(i, j, .West))
+}
+
+@derive(Copy, Eq)
+pub struct Unit { x: game.town.lattice.Signed, z: game.town.lattice.Signed }
+
+pub fn leg(i: u32, j: u32, d: Dir, seed: u32) -> Unit {
+    let here = game.town.lattice.site(i, j, seed)
+    let there = end_of(i, j, d, seed)
+    Unit { x: game.town.lattice.diff(here.x, there.x), z: game.town.lattice.diff(here.z, there.z) }
+}
+
+/// The direction a three-way junction does without. A four-way junction has no
+/// missing branch, and this only answers one when the caller has counted three.
+pub fn missing_of(n: bool, e: bool, s: bool, w: bool) -> Dir {
+    if n {
+        if e {
+            if s { .West } else { .South }
+        } else {
+            .East
+        }
+    } else {
+        .North
+    }
+}
+
+/// The direction of travel through a junction, by how far the two legs bend. A
+/// straight T has two legs that face each other; a skew T's do not.
+@overflow(wrap)
+pub fn straight_legs(a: Unit, b: Unit) -> bool {
+    let wx = game.town.lattice.plus(a.x, b.x)
+    let wz = game.town.lattice.plus(a.z, b.z)
+    let bent = 100 * (wx.size + wz.size)
+    let run = a.x.size + a.z.size + b.x.size + b.z.size
+    bent <= 18 * run
+}
+
+/// Eighteen parts in a hundred is ten degrees either side of opposite.
+pub fn through(i: u32, j: u32, gone: Dir, seed: u32) -> bool {
+    match gone {
+        .North | .South => straight_legs(leg(i, j, .East, seed), leg(i, j, .West, seed))
+        .East | .West => straight_legs(leg(i, j, .North, seed), leg(i, j, .South, seed))
+    }
+}

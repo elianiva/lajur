@@ -1,0 +1,125 @@
+// lajur — what UU 22/2009 says about the vehicle itself: type test,
+// registration, periodic test, equipment.
+namespace law.vehicle
+
+@derive(Copy, Eq)
+pub enum Vehicle {
+    Motorcycle
+    PassengerCar
+    Bus
+    GoodsVehicle
+    Trailer
+}
+
+/// Pasal 53 ayat (1): the periodic test is for vehicles that carry the public or
+/// carry goods. A private car and a motorcycle are not on the list.
+pub fn needs_periodic_test(v: Vehicle) -> bool { !(v is .Motorcycle | .PassengerCar) }
+
+/// Pasal 53 ayat (1) also covers a public passenger car, which is a PassengerCar
+/// carrying fare-paying passengers rather than the same body type in private use.
+pub fn needs_periodic_test_when_public(v: Vehicle, public: bool) -> bool {
+    match v {
+        .PassengerCar => public
+        _ => needs_periodic_test(v)
+    }
+}
+
+/// Pasal 49 and 51: a vehicle passes a type test before it is registered, and a
+/// modification that changes construction or material forces a new one.
+pub const TYPE_TEST_BEFORE_REGISTRATION: bool = true
+
+@derive(Copy, Eq)
+pub enum Kit {
+    SpareTyre
+    Triangle
+    Jack
+    WheelSpanner
+    FirstAid
+}
+
+/// Pasal 57 ayat (2): a motorcycle's kit is a helmet to the national standard.
+pub const MOTORCYCLE_KIT_IS_HELMET: bool = true
+
+/// Pasal 285: the technical items a vehicle must have to be roadworthy.
+@derive(Copy, Eq)
+pub enum Item {
+    Mirror
+    Horn
+    Headlamp
+    ReverseLamp
+    DimensionLamp
+    TrailerLamp
+    BrakeLamp
+    DirectionLamp
+    Reflector
+    Speedometer
+    TreadDepth
+    Windscreen
+    Mudguard
+    Bumper
+    Coupling
+    Attachment
+    Wiper
+    Muffler
+}
+
+/// Pasal 285 ayat (1): nine items for a motorcycle.
+pub fn motorcycle_items() -> Vec<Item> {
+    [
+        .Mirror,
+        .Horn,
+        .Headlamp,
+        .BrakeLamp,
+        .DirectionLamp,
+        .Reflector,
+        .Speedometer,
+        .Muffler,
+        .TreadDepth,
+    ]
+}
+
+/// Pasal 285 ayat (2): seventeen items for a vehicle of four wheels or more.
+pub fn four_wheel_items() -> Vec<Item> {
+    [
+        .Mirror,
+        .Horn,
+        .Headlamp,
+        .ReverseLamp,
+        .DimensionLamp,
+        .TrailerLamp,
+        .BrakeLamp,
+        .DirectionLamp,
+        .Reflector,
+        .Speedometer,
+        .TreadDepth,
+        .Windscreen,
+        .Mudguard,
+        .Bumper,
+        .Coupling,
+        .Attachment,
+        .Wiper,
+    ]
+}
+
+/// Pasal 58: an accessory that disturbs safety is forbidden, however useful.
+pub fn accessory_allowed(disturbs_safety: bool) -> bool { !disturbs_safety }
+
+/// Pasal 68: registration issues two things, a certificate and a plate.
+pub const REGISTRATION_DOCUMENTS: u32 = 2
+
+/// A plate carries the region code, the registration number and the expiry date.
+pub const PLATE_FIELDS: u32 = 3
+
+pub fn count_kit(xs: [Kit]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_item(xs: [Item]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn kit_count() -> u32 { count_kit([.SpareTyre, .Triangle, .Jack, .WheelSpanner, .FirstAid]) }
+
+pub fn bike_item_count() -> u32 { count_item(motorcycle_items()) }
+
+pub fn car_item_count() -> u32 { count_item(four_wheel_items()) }

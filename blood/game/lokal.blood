@@ -1,0 +1,361 @@
+// lajur — the lokal streets the car can drive.
+//
+// A tree block's streets (world.blood) meet at shared points: a branch starts
+// on a point of its parent, a link ends on one, a trunk starts where its
+// mouth ends. Split at every point where a street starts or ends, the
+// streets become ways between junctions, and a car on one picks the next at
+// each junction. The network is a function of the block alone, so the game
+// makes it once, when the car turns in.
+//
+// Units are those of world.blood: centimetres, a curve parameter in 65536ths,
+// headings in 65536ths of a turn from +x toward +z.
+namespace game.lokal
+
+/// Where a way's first end meets a road: a road of the lattice, by its key,
+/// its parameter there, and the centimetres along it from its key crossing; or
+/// the collector across cell (i, j), across u or across v, at its parameter
+/// t. A mouth onto any other edge meets no road the route can take.
+@derive(Copy, Eq)
+pub enum Kerb {
+    Inside
+    Kerb { i: u32, j: u32, east: bool, t: u32, at: u32 }
+    OnCut { i: u32, j: u32, u: bool, t: u32 }
+}
+
+/// A way runs from a to b, both in the block's frame, so junctions match
+/// exactly; its points are on the ground, a to b. ha is the heading leaving a
+/// into the way, hb the heading leaving b into it.
+@derive(Eq)
+pub struct Way {
+    a: game.world.Pt,
+    b: game.world.Pt,
+    pts: Vec<game.world.Pt>,
+    length: u32,
+    ha: u32,
+    hb: u32,
+    kerb: Kerb,
+}
+
+/// A place to turn in: centimetres along the leg, on which side, and the
+/// block's cell, its place among the cell's blocks, and the mouth's kerb. A
+/// gate is the mouth of a collector inside cell (ci, cj), entered toward dir.
+@derive(Copy, Eq)
+pub enum Door {
+    Door { at: u32, left: bool, ci: u32, cj: u32, blk: u32, p: game.world.Pt }
+    Gate { at: u32, left: bool, ci: u32, cj: u32, dir: u32 }
+}
+
+pub fn same(p: game.world.Pt, q: game.world.Pt) -> bool { p.x == q.x && p.z == q.z }
+
+pub fn member(ns: [game.world.Pt], p: game.world.Pt) -> bool {
+    for q in ns {
+        if same(q, p) { return true }
+    }
+    false
+}
+
+pub fn first(ps: [game.world.Pt]) -> game.world.Pt {
+    base.at_or(ps, 0, game.world.Pt { x: 0, z: 0 })
+}
+
+pub fn last(ps: [game.world.Pt]) -> game.world.Pt {
+    base.last_or(ps, game.world.Pt { x: 0, z: 0 })
+}
+
+@overflow(wrap)
+pub fn heading(p: game.world.Pt, q: game.world.Pt) -> u32 { game.world.atan2(q.z - p.z, q.x - p.x) }
+
+// ---- Mouths ---------------------------------------------------------------------
+
+/// Where a mouth of block b of cell (i, j) that starts at p, on the block's
+/// outer edge, meets a road. On a side of the block that is a collector of the
+/// cell, the kerb is on it. On one that is a side of the cell, that is a road of
+/// the lattice: south and north run east along u, west and east run south
+/// along v.
+@overflow(wrap)
+pub fn kerb_of(seed: u32, i: u32, j: u32, b: game.world.Blk, f: game.world.Frame, p: game.world.Pt) -> Kerb {
+    let c = game.world.cell_cuts(seed, i, j)
+    let on_u = c.uc != 0 && (b.u0 == c.uc || b.u1 == c.uc) && p.x == game.world.mul16(f.mu, c.uc)
+    let on_v = c.vc != 0 && (b.v0 == c.vc || b.v1 == c.vc) && p.z == game.world.mul16(f.mv, c.vc)
+    if on_u { return .OnCut { i, j, u: true, t: game.world.frac16(p.z, f.mv) } }
+    if on_v { return .OnCut { i, j, u: false, t: game.world.frac16(p.x, f.mu) } }
+    let s = b.v0 == 0 && p.z == 0
+    let n = b.v1 == 65536 && p.z == game.world.mul16(f.mv, 65536)
+    let w = b.u0 == 0 && p.x == 0
+    let e = b.u1 == 65536 && p.x == game.world.mul16(f.mu, 65536)
+    let ki = if e { i + 1 } else { i }
+    let kj = if n { j + 1 } else { j }
+    let east = s || n
+    if !(east || w || e) || !game.world.has_road(seed, ki, kj, east) { return .Inside }
+    let t = if east { game.world.frac16(p.x, f.mu) } else { game.world.frac16(p.z, f.mv) }
+    let at = game.world.curve_to(game.world.curve_of(seed, ki, kj, east), t)
+    .Kerb { i: ki, j: kj, east, t, at }
+}
+
+// ---- The network --------------------------------------------------------------
+
+/// Every point where a street starts or ends: the junctions.
+pub fn ends(ss: [game.world.Street]) -> Vec<game.world.Pt> {
+    let out: Vec<game.world.Pt> = []
+    for s in ss {
+        out.push(first(s.pts))
+        out.push(last(s.pts))
+    }
+    out
+}
+
+/// A street cut at every junction inside it, as runs of points, each from one
+/// junction to the next.
+pub fn split(ps: [game.world.Pt], joints: [game.world.Pt]) -> Vec<Vec<game.world.Pt>> {
+    let out: Vec<Vec<game.world.Pt>> = []
+    let run: Vec<game.world.Pt> = []
+    for k in 0..ps.len() {
+        run.push(ps[k])
+        if 0 < k && k + 1 < ps.len() && member(joints, ps[k]) {
+            out.push(move run)
+            run = [ps[k]]
+        }
+    }
+    out.push(run)
+    out
+}
+
+@overflow(wrap)
+pub fn polylen(ps: [game.world.Pt]) -> u32 {
+    let total: u32 = 0
+    for k in 1..ps.len() { total += game.world.dist(ps[k - 1], ps[k]) }
+    total
+}
+
+pub fn Way.of(run: [game.world.Pt], f: game.world.Frame, kerb: Kerb) -> Way {
+    let pts = game.world.street_world(run, f)
+    let end = pts.len() - 1
+    let next = std.num.min(1, end)
+    Way {
+        a: first(run),
+        b: last(run),
+        length: polylen(pts),
+        ha: heading(pts[0], pts[next]),
+        hb: heading(pts[end], pts[end - next]),
+        kerb,
+        pts,
+    }
+}
+
+/// The ways of a block of cell (i, j): a tree block's streets. Any other block
+/// has none the car can drive.
+pub fn net_of(seed: u32, i: u32, j: u32, b: game.world.Blk) -> Vec<Way> {
+    let out: Vec<Way> = []
+    if !(b.fill.land is .Tree) { return out }
+    let f = game.world.frame_of(seed, i, j)
+    let joints = ends(b.fill.streets)
+    let n = b.fill.streets.len()
+    for k in 0..n {
+        let s = b.fill.streets[n - 1 - k]
+        let kerb: Kerb = if s.tag == 2 { kerb_of(seed, i, j, b, f, first(s.pts)) } else { .Inside }
+        for run in split(s.pts, joints) { out.push(Way.of(run, f, kerb)) }
+    }
+    out
+}
+
+/// The ways of the k-th block of cell (i, j).
+pub fn net_at(seed: u32, i: u32, j: u32, k: u32) -> Vec<Way> {
+    let blocks = game.world.cell_blocks(seed, i, j)
+    if k < blocks.len() { net_of(seed, i, j, blocks[k]) } else { [] }
+}
+
+// ---- Doors ---------------------------------------------------------------------
+
+/// A mouth street of cell (i, j): its block's place among the cell's, its kerb
+/// and the point it starts at.
+@derive(Copy, Eq)
+pub struct Mouth { blk: u32, grows: bool, kerb: Kerb, p: game.world.Pt }
+
+/// Every mouth of the cell's tree blocks. `grows` is whether the block is on the
+/// side of the collector at `u` (or `v`) where the parameter grows.
+pub fn mouths_of(seed: u32, i: u32, j: u32, u: u32, v: u32) -> Vec<Mouth> {
+    let f = game.world.frame_of(seed, i, j)
+    let blocks = game.world.cell_blocks(seed, i, j)
+    let out: Vec<Mouth> = []
+    for k in 0..blocks.len() {
+        let b = blocks[k]
+        if !(b.fill.land is .Tree) { continue }
+        for s in b.fill.streets {
+            if s.tag != 2 { continue }
+            let p = first(s.pts)
+            let kerb = kerb_of(seed, i, j, b, f, p)
+            out.push(Mouth { blk: k.to_u32(), grows: b.u0 == u || b.v0 == v, kerb, p })
+        }
+    }
+    out
+}
+
+/// A mouth of cell (i, j) makes a door on the road (ki, kj, east) when its kerb
+/// is on that road. `length` is the road's, `fwd` whether the car runs the
+/// road's own way, `left` whether this cell is on the car's left.
+@overflow(wrap)
+pub fn cell_doors(
+    seed: u32,
+    i: u32,
+    j: u32,
+    ki: u32,
+    kj: u32,
+    east: bool,
+    length: u32,
+    fwd: bool,
+    left: bool,
+) -> Vec<Door> {
+    let out: Vec<Door> = []
+    for m in mouths_of(seed, i, j, NONE, NONE) {
+        let .Kerb { i: mi, j: mj, east: me, at, .. } = m.kerb else { continue }
+        if mi != ki || mj != kj || me != east { continue }
+        let on = if fwd { at } else { length - std.num.min(at, length) }
+        out.push(.Door { at: on, left, ci: i, cj: j, blk: m.blk, p: m.p })
+    }
+    out
+}
+
+/// The doors on the road (ki, kj, east) for a car running it `fwd` (east or
+/// south) or back: the cell south of an east road, or east of a south road,
+/// is on the car's left when it runs the road back; the other cell when it
+/// runs it forward.
+@overflow(wrap)
+pub fn doors_of(seed: u32, ki: u32, kj: u32, east: bool, length: u32, fwd: bool) -> Vec<Door> {
+    let own = if east { !fwd } else { fwd }
+    let oi = if east { ki } else { ki - 1 }
+    let oj = if east { kj - 1 } else { kj }
+    let out = cell_doors(seed, oi, oj, ki, kj, east, length, fwd, !own)
+    out.append_move(cell_doors(seed, ki, kj, ki, kj, east, length, fwd, own))
+    out
+}
+
+/// The doors on the collector of cell (i, j) across u (or v) at `fixed`, for a
+/// car running it from t0 to t1: centimetres from t0. A block on the side where
+/// u (or v) grows is on the car's left when `flip` is false.
+@overflow(wrap)
+pub fn cut_doors(
+    seed: u32,
+    i: u32,
+    j: u32,
+    across_u: bool,
+    fixed: u32,
+    t0: u32,
+    t1: u32,
+    flip: bool,
+) -> Vec<Door> {
+    let f = game.world.frame_of(seed, i, j)
+    let from = game.world.frame_to(f, across_u, fixed, t0)
+    let out: Vec<Door> = []
+    let u = if across_u { fixed } else { NONE }
+    let v = if across_u { NONE } else { fixed }
+    for m in mouths_of(seed, i, j, u, v) {
+        let .OnCut { u: mu, t, .. } = m.kerb else { continue }
+        if mu != across_u || t <= std.num.min(t0, t1) || std.num.max(t0, t1) <= t { continue }
+        let to = game.world.frame_to(f, across_u, fixed, t)
+        out.push(.Door {
+            at: std.num.max(to, from) - std.num.min(to, from),
+            left: m.grows != flip,
+            ci: i,
+            cj: j,
+            blk: m.blk,
+            p: m.p,
+        })
+    }
+    out
+}
+
+// ---- Driving the network ---------------------------------------------------------
+
+pub fn nth_way(net: [Way], k: u32) -> Way {
+    base.at_or(net, k, Way {
+        a: game.world.Pt { x: 0, z: 0 },
+        b: game.world.Pt { x: 0, z: 0 },
+        pts: [],
+        length: 0,
+        ha: 0,
+        hb: 0,
+        kerb: .Inside,
+    })
+}
+
+pub fn length_at(net: [Way], k: u32) -> u32 { nth_way(net, k).length }
+
+pub const NONE: u32 = 4294967295
+
+/// The first way that starts at p: the way in from a mouth's kerb.
+pub fn way_from(net: [Way], p: game.world.Pt) -> u32 {
+    for k in 0..net.len() {
+        if same(net[k].a, p) { return k.to_u32() }
+    }
+    NONE
+}
+
+/// The ways leaving a junction, sorted by the turn onto them: left, straight
+/// on (within 45 degrees) and right, the first of each, and which way along
+/// it the car would run.
+@derive(Copy, Eq)
+pub struct Choice {
+    lo: bool = false,
+    li: u32 = 0,
+    lf: bool = true,
+    so: bool = false,
+    si: u32 = 0,
+    sf: bool = true,
+    ro: bool = false,
+    ri: u32 = 0,
+    rf: bool = true,
+}
+
+/// The choices at `node` for a car that arrives heading `arr` on way `skip`. A
+/// heading turned clockwise from the +x axis toward +z is a turn to the right,
+/// seen from above.
+pub fn choices(net: [Way], skip: u32, node: game.world.Pt, arr: u32) -> Choice {
+    let c = Choice {}
+    for n in 0..net.len() {
+        let k = n.to_u32()
+        let w = net[n]
+        let fwd = same(w.a, node)
+        if k == skip || !(fwd || same(w.b, node)) { continue }
+        let t = game.world.turn_from(if fwd { w.ha } else { w.hb }, arr)
+        if game.world.sabs(t) < 8192 {
+            if !c.so { c = Choice { so: true, si: k, sf: fwd, ..c } }
+        } else if game.world.slt(0, t) {
+            if !c.ro { c = Choice { ro: true, ri: k, rf: fwd, ..c } }
+        } else if !c.lo {
+            c = Choice { lo: true, li: k, lf: fwd, ..c }
+        }
+    }
+    c
+}
+
+/// The car reaches the end of a way: where it is (a mouth's kerb, or a
+/// junction), the heading it arrives with, and the ways it may take on.
+@derive(Copy, Eq)
+pub struct Arrival { out: Kerb, arr: u32, c: Choice }
+
+@overflow(wrap)
+pub fn arrive(net: [Way], way: u32, fwd: bool) -> Arrival {
+    let w = nth_way(net, way)
+    let node = if fwd { w.b } else { w.a }
+    let arr = (if fwd { w.hb } else { w.ha }) + 32768 & 65535
+    Arrival {
+        out: if fwd { .Inside } else { w.kerb },
+        arr,
+        c: choices(net, way, node, arr),
+    }
+}
+
+pub fn door_cm(d: Door) -> u32 {
+    match d {
+        .Door { at, .. } => at
+        .Gate { at, .. } => at
+    }
+}
+
+pub fn door_left(d: Door) -> bool {
+    match d {
+        .Door { left: l, .. } => l
+        .Gate { left: l, .. } => l
+    }
+}
+

@@ -1,0 +1,70 @@
+// lajur — Perpol 5/2021: who may hold which licence, for how long, and what
+// they must pass to get it.
+namespace law.licence
+
+/// Pasal 7: four requirements, all of them, for every class.
+@derive(Copy, Eq)
+pub enum Requirement {
+    Age
+    Administration
+    Health
+    Test
+}
+
+/// Pasal 10: health is physical and psychological.
+@derive(Copy, Eq)
+pub enum HealthCheck {
+    Physical
+    Psychological
+}
+
+/// Pasal 11 ayat (1) and 12 ayat (1): three parts each.
+pub const PHYSICAL_PARTS: u32 = 3
+pub const PSYCHOLOGICAL_PARTS: u32 = 3
+
+/// How long each certificate stays usable, in days.
+pub const DOCTOR_LETTER_DAYS: u32 = 14
+pub const PSYCH_LETTER_MONTHS: u32 = 6
+
+/// Pasal 13: theory, simulator, practice, in that order.
+pub const TEST_STAGES: u32 = 3
+
+/// Pasal 15 ayat (1), 17 ayat (1): the pass mark.
+pub const PASS_MARK: u32 = 70
+
+/// Pasal 15 ayat (2), 17 ayat (2), 19 ayat (4): two retakes within 14 working
+/// days, counted from the day after the failure.
+pub const RETAKES: u32 = 2
+pub const RETAKE_WINDOW_DAYS: u32 = 14
+
+/// Pasal 14 ayat (5): the theory paper is in Indonesian, or English for a
+/// foreign applicant.
+pub const THEORY_LANGUAGES: u32 = 2
+
+/// Pasal 3 ayat (3) to (9): upgrading a class needs twelve months in the class
+/// below it.
+pub const UPGRADE_HOLDING_MONTHS: u32 = 12
+
+/// Pasal 20 ayat (1): issuing a national licence runs five steps.
+pub const ISSUE_STEPS: u32 = 5
+
+/// Pasal 21 ayat (1): the signature is electronic, by the Korlantas chief or a
+/// delegated officer.
+pub const INTERNATIONAL_NEEDS_NATIONAL_LICENCE: bool = true
+
+pub fn count_requirements(xs: [Requirement]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_health(xs: [HealthCheck]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn requirements_count() -> u32 { count_requirements([.Age, .Administration, .Health, .Test]) }
+
+pub fn health_check_count() -> u32 { count_health([.Physical, .Psychological]) }
+
+/// Pasal 37 ayat (2), 38 ayat (1) and 39 ayat (1): points add up, and at 12 the
+/// licence is held before trial; at 18 a court may revoke it.
+pub const HELD_AT_POINTS: u32 = 12
+pub const REVOKED_AT_POINTS: u32 = 18

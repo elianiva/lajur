@@ -1,0 +1,294 @@
+// What the page asks of the model, across the WebAssembly boundary.
+//
+// An answer that is one number is returned. A longer one is written to `out`
+// as the words `wire.blood` describes, and the call returns how many words it
+// takes; when that is more than `out` holds, nothing is written and the page
+// asks again with more room. Coordinates are signed centimetres in two's
+// complement unless a comment says metres.
+//
+// `web/src/model/` reads these words, in the order the structs declare them.
+namespace page
+
+priv fn give<T: wire.Wire>(answer: T, mut out: [u32]) -> u32 {
+    let words: Vec<u32> = []
+    wire.Wire.put(answer, mut words)
+    if words.len() <= out.len() {
+        for i in 0..words.len() { out[i] = words[i] }
+    }
+    words.len().to_u32()
+}
+
+priv fn give_text(text: str, mut out: [u8]) -> u32 {
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len().to_u32()
+}
+
+// ===========================================================================
+// The shift
+//
+// The page holds a handle to a shift; the shift itself stays here.
+// ===========================================================================
+
+@export("shift_open")
+pub fn shift_open(seed: u32) -> u64 { std.hot.box_new<game.drive.Shift>(game.drive.shift_start(seed)) }
+
+@export("shift_close")
+pub fn shift_close(shift: u64) -> bool { std.hot.try_box_drop<game.drive.Shift>(shift) }
+
+/// Drive on by a frame. `keys` holds a bit for each key held down: 1 left,
+/// 2 right, 4 up, 8 down.
+@export("shift_advance")
+pub fn shift_advance(shift: u64, ms: u32, keys: u32) {
+    let .Some(s) = std.hot.try_box_take<game.drive.Shift>(shift) else { return }
+    let held = game.drive.Controls {
+        left: keys & 1 != 0,
+        right: keys & 2 != 0,
+        up: keys & 4 != 0,
+        down: keys & 8 != 0,
+    }
+    std.hot.box_put<game.drive.Shift>(shift, game.drive.shift_advance(move s, ms, held))
+}
+
+/// Everything a frame draws.
+@derive(wire.Wire)
+priv struct Snapshot {
+    // The car, and its lane change: the lane it leaves and the one it takes, the
+    // centre of each, and the ticks left of the ticks it takes.
+    lane: game.drive.Lane,
+    target: game.drive.Lane,
+    lane_at: u32,
+    target_at: u32,
+    moving: u32,
+    change_ticks: u32,
+    along: u32,
+    seed: u32,
+    speed: u32,
+    limit: u32,
+    metres: u32,
+    crashed: bool,
+    signal: game.drive.Signal,
+    // The shift.
+    points: u32,
+    held_at: u32,
+    phase: game.drive.Phase,
+    clock: u32,
+    earned: u32,
+    served: u32,
+    stars: u32,
+    tick: u32,
+    // The order.
+    aboard: bool,
+    fare: u32,
+    due: u32,
+    stop: game.world.Pt,
+    // The light ahead, the crossing it hangs at, the one behind, and how far.
+    light: u32,
+    light_at: game.world.Pt,
+    light_back: game.world.Pt,
+    light_length: u32,
+    plan: u32,
+    charges: Vec<u32>,
+    tickets: Vec<game.drive.Ticket>,
+    traffic: Vec<CarAt>,
+    oncoming: Vec<CarAt>,
+}
+
+/// A car, `lateral` its lane's distance from the centre line.
+@derive(wire.Wire)
+priv struct CarAt {
+    id: u32,
+    lateral: u32,
+    gap: u32,
+    speed: u32,
+    body: game.drive.Body,
+    colour: u32,
+    length: u32,
+}
+
+/// The cars in sight. On a lokal street the main road's traffic is not.
+priv fn cars_at(cars: [game.drive.Car], road: u32) -> Vec<CarAt> {
+    let out: Vec<CarAt> = []
+    if road == 3 { return out }
+    for c in cars {
+        out.push(CarAt {
+            id: c.id,
+            lateral: game.drive.lane_offset_on(road, c.lane),
+            gap: c.gap,
+            speed: c.speed,
+            body: c.body,
+            colour: c.colour,
+            length: game.drive.body_length(c.body),
+        })
+    }
+    out
+}
+
+priv fn snapshot(s: game.drive.Shift) -> Snapshot {
+    let d = s.drive
+    let road = game.drive.road_code_of(d)
+    Snapshot {
+        lane: d.player.lane,
+        target: d.player.target,
+        lane_at: game.drive.lane_offset_on(road, d.player.lane),
+        target_at: game.drive.lane_offset_on(road, d.player.target),
+        moving: d.player.moving,
+        change_ticks: game.drive.LANE_CHANGE_TICKS,
+        along: d.along,
+        seed: d.seed,
+        speed: game.drive.speed_kmh(d),
+        limit: game.drive.limit_kmh(d),
+        metres: game.drive.metres(d),
+        crashed: game.drive.crashed(d),
+        signal: game.drive.signal_state(d),
+        points: s.points,
+        held_at: game.drive.held_at(),
+        phase: s.phase,
+        clock: game.drive.clock_left(s),
+        earned: s.earned,
+        served: s.served,
+        stars: s.stars,
+        tick: d.tick,
+        aboard: s.order.aboard,
+        fare: s.order.fare,
+        due: s.order.due,
+        stop: game.drive.order_point(s),
+        light: game.drive.light_state(d),
+        light_at: game.drive.light_node(d),
+        light_back: game.drive.light_back(d),
+        light_length: game.drive.leg_length(d.leg),
+        plan: game.drive.plan_key(d),
+        charges: d.charges.clone(),
+        tickets: s.tickets.clone(),
+        traffic: cars_at(d.traffic, road),
+        oncoming: cars_at(d.oncoming, road),
+    }
+}
+
+@export("shift_snapshot")
+pub fn shift_snapshot(shift: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<game.drive.Shift>(shift) else { return 0 }
+    let seen = snapshot(s)
+    std.hot.box_put<game.drive.Shift>(shift, move s)
+    give(seen, mut out)
+}
+
+/// The stretch the car is on and the one it takes next.
+@export("shift_plan")
+pub fn shift_plan(shift: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<game.drive.Shift>(shift) else { return 0 }
+    let pieces = game.drive.plan(s.drive)
+    std.hot.box_put<game.drive.Shift>(shift, move s)
+    give(pieces, mut out)
+}
+
+// ===========================================================================
+// The catalogue
+// ===========================================================================
+
+@export("rule_name")
+pub fn rule_name(id: u32, mut out: [u8]) -> u32 { give_text(game.drive.rule_name(id), mut out) }
+
+@export("rule_citation")
+pub fn rule_citation(id: u32, mut out: [u8]) -> u32 { give_text(game.drive.header_of(id), mut out) }
+
+@export("rule_fine")
+pub fn rule_fine(id: u32) -> u32 { game.drive.fine_of(id) }
+
+@export("rule_points")
+pub fn rule_points(id: u32) -> u32 { game.drive.points_of_rule(id) }
+
+/// The length of a car body, by its code.
+@export("body_length")
+pub fn body_length(body: u32) -> u32 {
+    let .Some(b) = game.drive.Body.at(body.to_u64()) else { return 0 }
+    game.drive.body_length(b)
+}
+
+// ===========================================================================
+// The world
+// ===========================================================================
+
+@export("world_node")
+pub fn world_node(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
+    give(game.world.node(seed, i, j), mut out)
+}
+
+@derive(wire.Wire)
+priv struct Road { class: u32, pts: Vec<game.world.Pt> }
+
+/// The lattice road from (i, j) east, or south, or no words where none runs.
+@export("world_road")
+pub fn world_road(seed: u32, i: u32, j: u32, east: bool, mut out: [u32]) -> u32 {
+    if !game.world.has_road(seed, i, j, east) { return 0 }
+    let road = Road { class: game.world.road_code(i, j, east), pts: game.world.road_pts(seed, i, j, east) }
+    give(road, mut out)
+}
+
+/// `pts` is in metres from the corner.
+@derive(wire.Wire)
+priv struct Outline { corner: game.world.Pt, pts: Vec<game.parcels.Point> }
+
+/// The outline of the cell itself, 24 points a side.
+@export("world_outline")
+pub fn world_outline(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
+    let f = game.world.frame_of(seed, i, j)
+    give(Outline { corner: f.a, pts: game.parcels.frame_poly(f, 0, 65536, 0, 65536, 24) }, mut out)
+}
+
+/// One cell. The lines are in centimetres; the rest is in metres from the corner.
+@derive(wire.Wire)
+priv struct CellPlan {
+    corner: game.world.Pt,
+    lines: Vec<game.world.Line>,
+    blocks: Vec<Block>,
+    banks: Vec<Vec<game.parcels.Point>>,
+    lots: Vec<game.parcels.Lot>,
+    courts: Vec<game.parcels.Court>,
+    trees: Vec<game.parcels.Tree>,
+}
+
+@derive(wire.Wire)
+priv struct Block { land: game.world.Land, density: u32, pts: Vec<game.parcels.Point> }
+
+priv fn blocks_of(c: game.world.Cell) -> Vec<Block> {
+    let out: Vec<Block> = []
+    for b in c.blocks {
+        let pts = game.parcels.frame_poly(c.f, b.u0, b.u1, b.v0, b.v1, 12)
+        out.push(Block { land: b.fill.land, density: b.d, pts })
+    }
+    out
+}
+
+/// A river cell is two blocks, one each side of the water; its bank is the
+/// strip of the frame between them.
+priv fn banks_of(c: game.world.Cell) -> Vec<Vec<game.parcels.Point>> {
+    let banks: Vec<Vec<game.parcels.Point>> = []
+    for south in c.blocks {
+        for north in c.blocks {
+            if south.u0 == north.u0 && !south.n_road && !north.s_road && south.v1 < north.v0 {
+                banks.push(game.parcels.frame_poly(c.f, south.u0, south.u1, south.v1, north.v0, 12))
+            }
+        }
+    }
+    banks
+}
+
+@export("world_cell")
+pub fn world_cell(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
+    let c = game.world.cell_of(seed, i, j)
+    let plan = game.parcels.plan_of(seed, i, j, c)
+    let blocks = blocks_of(c)
+    let banks = banks_of(c)
+    let answer = CellPlan {
+        corner: c.f.a,
+        lines: c.lines.clone(),
+        blocks,
+        banks,
+        lots: plan.lots.clone(),
+        courts: plan.courts.clone(),
+        trees: plan.trees.clone(),
+    }
+    give(answer, mut out)
+}

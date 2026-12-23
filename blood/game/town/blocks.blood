@@ -1,0 +1,1015 @@
+// lajur — the town: The blocks between the streets, their frames and their lots.
+// `page/town.blood` names the town's functions for the page.
+namespace game.town.blocks
+
+// ===========================================================================
+// Blocks and lots
+//
+// A block is four frontages: one for each street that bounds it. A lot's front
+// line is the street's own curve pushed back by the kerb and the pavement, so
+// every building faces the road it stands on instead of a chord drawn between
+// two junctions. Lots are cut by the fraction of the street they take, so a
+// row of them tiles its frontage exactly, and the sides of a lot are square to
+// the street because both come from the same two fractions.
+//
+// The same construction repeats inward: a second ring of lots faces the gang
+// behind the first, and the block stops when the rings meet in the middle. That
+// is the offset subdivision CityEngine documents and Vanegas et al. derive from
+// the straight skeleton, kept to index arithmetic so a law can talk about it.
+// ===========================================================================
+
+@overflow(wrap)
+pub fn length(a: game.town.lattice.Pt, b: game.town.lattice.Pt) -> u32 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    base.sqrt(dx * dx + dz * dz)
+}
+
+pub fn mix_pt(p: game.town.lattice.Pt, q: game.town.lattice.Pt, t: u32) -> game.town.lattice.Pt {
+    game.town.lattice.Pt {
+        x: game.town.streets.lerp(p.x, q.x, t),
+        z: game.town.streets.lerp(p.z, q.z, t),
+    }
+}
+
+/// The block as a bilinear patch: a point is found by travelling `u` along the
+/// south edge and `v` from there to the north edge.
+pub fn quad_point(
+    a: game.town.lattice.Pt,
+    b: game.town.lattice.Pt,
+    c: game.town.lattice.Pt,
+    d: game.town.lattice.Pt,
+    u: u32,
+    v: u32,
+) -> game.town.lattice.Pt {
+    mix_pt(mix_pt(a, b, u), mix_pt(d, c, u), v)
+}
+
+/// A direction as a step of 1024, sign kept.
+@overflow(wrap)
+pub fn unit(a: u32, b: u32, wide: u32) -> game.town.lattice.Signed {
+    let d = game.town.streets.gap_cm(a, b)
+    game.town.lattice.Signed { size: base.div(d.size * 1024, std.num.max(wide, 1)), down: d.down }
+}
+
+@overflow(wrap)
+pub fn push_along(least: u32, u: game.town.lattice.Signed, dist: u32) -> u32 {
+    game.town.lattice.place(least, u.size * dist >> 10, u.down)
+}
+
+@derive(Copy, Eq)
+pub struct Frame {
+    origin: game.town.lattice.Pt,
+    ux: game.town.lattice.Signed,
+    uz: game.town.lattice.Signed,
+    nx: game.town.lattice.Signed,
+    nz: game.town.lattice.Signed,
+}
+
+/// The block's own axes: along its row j street, and into the block.
+@overflow(wrap)
+pub fn chord(ax: u32, az: u32, bx: u32, bz: u32) -> u32 {
+    let dx = bx - ax
+    let dz = bz - az
+    base.sqrt(dx * dx + dz * dz)
+}
+
+pub fn frame_from(a: game.town.lattice.Pt, b: game.town.lattice.Pt) -> Frame {
+    let wide = chord(a.x, a.z, b.x, b.z)
+    let ux = unit(a.x, b.x, wide)
+    let uz = unit(a.z, b.z, wide)
+    Frame {
+        origin: a,
+        ux,
+        uz,
+        nx: game.town.lattice.Signed { size: uz.size, down: !uz.down },
+        nz: ux,
+    }
+}
+
+pub fn negate(s: game.town.lattice.Signed) -> game.town.lattice.Signed {
+    game.town.lattice.Signed { size: s.size, down: !s.down }
+}
+
+/// A block's south street and north street, which are rows j and j+1.
+pub fn south_half(i: u32, j: u32) -> u32 {
+    game.town.junction.half_cm(game.town.junction.street_of(i, j, .East))
+}
+
+@overflow(wrap)
+pub fn north_half(i: u32, j: u32) -> u32 {
+    game.town.junction.half_cm(game.town.junction.street_of(i, j + 1, .East))
+}
+
+pub const PAVEMENT_CM: u32 = 150
+pub const ROW_DEPTH_CM: u32 = 1300
+pub const GANG_CM: u32 = 200
+
+@overflow(wrap)
+pub fn block_depth(i: u32, j: u32, seed: u32) -> u32 {
+    length(game.town.lattice.site(i, j, seed), game.town.lattice.site(i, j + 1, seed))
+}
+
+@overflow(wrap)
+pub fn block_width(i: u32, j: u32, seed: u32) -> u32 {
+    length(game.town.lattice.site(i, j, seed), game.town.lattice.site(i + 1, j, seed))
+}
+
+/// A block exists where both of the streets that bound it do. The river leaves
+/// a column of cells with no east street, and those are water, not blocks.
+pub fn block_exists(i: u32, j: u32) -> bool {
+    game.town.streets.has(i, j, .East) && game.town.streets.has(i, j, .South)
+}
+
+// ---------------------------------------------------------------------------
+// The four frontages of a block
+//
+// Side 0 is the street along row j, side 1 the street down column i + 1, side 2
+// the street along row j + 1 and side 3 the street down column i. The block
+// lies to one fixed side of each, and that side is the direction a lot is
+// pushed to reach its own depth.
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+pub fn side_i(i: u32, side: u32) -> u32 { if side == 1 { i + 1 } else { i } }
+
+@overflow(wrap)
+pub fn side_j(j: u32, side: u32) -> u32 { if side == 2 { j + 1 } else { j } }
+
+pub fn side_dir(side: u32) -> game.town.streets.Dir { if side & 1 == 0 { .East } else { .South } }
+
+/// The node at the far end of that frontage.
+@overflow(wrap)
+pub fn far_i(i: u32, side: u32) -> u32 { if side == 3 { i } else { i + 1 } }
+
+@overflow(wrap)
+pub fn far_j(j: u32, side: u32) -> u32 { if side == 0 { j } else { j + 1 } }
+
+/// A frontage only exists where its street does. The river leaves a column with
+/// no street, and the edge of the town leaves the blocks beside it without one,
+/// so a side that has no street carries no lot.
+pub fn side_open(i: u32, j: u32, side: u32) -> bool {
+    game.town.streets.has(side_i(i, side), side_j(j, side), side_dir(side))
+}
+
+pub fn side_len(i: u32, j: u32, side: u32, seed: u32) -> u32 {
+    length(
+        game.town.lattice.site(side_i(i, side), side_j(j, side), seed),
+        game.town.lattice.site(far_i(i, side), far_j(j, side), seed),
+    )
+}
+
+@overflow(wrap)
+pub fn mid_pt(a: game.town.lattice.Pt, b: game.town.lattice.Pt) -> game.town.lattice.Pt {
+    game.town.lattice.Pt { x: a.x + b.x >> 1, z: a.z + b.z >> 1 }
+}
+
+/// How far a frontage line stands from its street's centre line.
+@overflow(wrap)
+pub fn kerb_cm(i: u32, j: u32, side: u32) -> u32 {
+    game.town.junction.half_cm(game.town.junction.street_of(
+            side_i(i, side),
+            side_j(j, side),
+            side_dir(side),
+        ))
+        + PAVEMENT_CM
+}
+
+/// A step of 1024 along the path from a to b.
+pub fn unit_of(a: game.town.lattice.Pt, b: game.town.lattice.Pt) -> game.town.streets.Unit {
+    let wide = length(a, b)
+    game.town.streets.Unit { x: unit(a.x, b.x, wide), z: unit(a.z, b.z, wide) }
+}
+
+pub fn negate_vec(v: game.town.streets.Unit) -> game.town.streets.Unit {
+    game.town.streets.Unit { x: negate(v.x), z: negate(v.z) }
+}
+
+/// The normal that points into the block, from the way the street runs. Sides 0
+/// and 1 run with the block's winding, so the left of travel is the block; sides
+/// 2 and 3 run against it, so the left of travel is the street.
+pub fn inward_of(v: game.town.streets.Unit, side: u32) -> game.town.streets.Unit {
+    let left = game.town.streets.Unit {
+        x: game.town.lattice.Signed { size: v.z.size, down: !v.z.down },
+        z: v.x,
+    }
+    if side < 2 { left } else { negate_vec(left) }
+}
+
+/// The street's frame at a fraction of its length: where it is, which way it
+/// runs, and which way the block lies. Every lot is drawn in one of these, so a
+/// row follows the street instead of the block's chord.
+pub fn frame_join(
+    origin: game.town.lattice.Pt,
+    v: game.town.streets.Unit,
+    n: game.town.streets.Unit,
+) -> Frame {
+    Frame { origin, ux: v.x, uz: v.z, nx: n.x, nz: n.z }
+}
+
+@overflow(wrap)
+pub fn frame_on(c: game.town.streets.Curve, side: u32, t: u32) -> Frame {
+    let lo = game.town.streets.at(c, t - std.num.min(t, 12))
+    let hi = game.town.streets.at(c, std.num.min(t + 12, 1024))
+    let v = unit_of(lo, hi)
+    frame_join(game.town.streets.at(c, t), v, inward_of(v, side))
+}
+
+/// A point `reach` centimetres from `p`, along the frame's normal.
+pub fn advance(p: game.town.lattice.Pt, f: Frame, reach: u32) -> game.town.lattice.Pt {
+    game.town.lattice.Pt { x: push_along(p.x, f.nx, reach), z: push_along(p.z, f.nz, reach) }
+}
+
+/// A point on a frontage line: a fraction of the street, in thousand-and-
+/// twenty-fourths, pushed into the block past the kerb and `back` centimetres
+/// further. The push follows the street's own normal, so the line is a frontage
+/// and not a chord.
+@overflow(wrap)
+pub fn front_pt(i: u32, j: u32, side: u32, t: u32, back: u32, seed: u32) -> game.town.lattice.Pt {
+    let c = game.town.streets.curve_of(side_i(i, side), side_j(j, side), side_dir(side), seed)
+    advance(game.town.streets.at(c, t), frame_on(c, side, t), kerb_cm(i, j, side) + back)
+}
+
+/// How far inside the block a ring stands.
+@overflow(wrap)
+pub fn back_cm(ring: u32) -> u32 { ring * (ROW_DEPTH_CM + GANG_CM) }
+
+/// The gap a row leaves between two lots: a yard, a wall, a drain. It is also the
+/// room that keeps two lots apart when the street bends under them.
+pub const LOT_GAP_CM: u32 = 10
+
+/// The town is not one recipe repeated. A block is a court (two rows round a
+/// kampung grid), a kit (one row round a bigger grid) or a yard (one row with the
+/// middle left open, the alun-alun a kelurahan keeps). Which one is a roll of the
+/// block's own seed, so two blocks side by side differ the way two kampungs do,
+/// while the shape each takes is still a fixed rule.
+///
+/// Most blocks are kits. A second row costs more than it builds: at the sharpest
+/// corner a row has to stand 1.7 bands — fifty metres — back from the corner, so
+/// the row behind the gang survives as a stub of two or three lots and the grid
+/// it squeezes out of the middle is a quarter smaller. One row and a wider grid
+/// builds more of the block, and the grid is where the block's variety lives.
+@overflow(wrap)
+pub fn block_roll(i: u32, j: u32, seed: u32) -> u32 { game.town.lattice.mix(i + 11, j + 7) % 100 }
+
+pub fn block_yard(i: u32, j: u32, seed: u32) -> bool { block_roll(i, j, seed) < 12 }
+
+/// How many rings of lots fit between two opposite frontages before they meet.
+@overflow(wrap)
+pub fn rings_in(i: u32, j: u32, seed: u32) -> u32 {
+    let room = std.num.min(block_depth(i, j, seed), block_width(i, j, seed))
+        - 2 * (game.town.junction.half_cm(.Ring) + PAVEMENT_CM)
+    let fits = std.num.min(std.num.max(base.div(room, 2 * (ROW_DEPTH_CM + GANG_CM)), 1), 2)
+    let wanted: u32 = if block_roll(i, j, seed) < 88 || block_yard(i, j, seed) { 1 } else { 2 }
+    std.num.max(std.num.min(wanted, fits), 1)
+}
+
+/// How far from a corner a ring's row turns in: the junction box, or the mitre
+/// of the ring inside the block, whichever is further.
+///
+/// The mitre is a fact about offset subdivisions. A band `d` deep that stands on
+/// one street runs into a band `d` deep on the street it meets, and the two bands
+/// overlap in a parallelogram that reaches past the corner. A row stops clear of
+/// the other side's band when it stops short of the corner by
+///
+///   (d + d.cos(theta)) / sin(theta)  =  d.cot(theta/2)
+///
+/// theta being the angle the two frontage lines make. At square that is d, and at
+/// the sharpest corner the field draws — sixty degrees, which a law below holds
+/// every one of them to — it is 1.75.d. So the mitre is not one number for the
+/// whole town: it is the corner's own angle, taken from the two chords that meet
+/// there, and the field's sharpest corner is a law rather than a multiplier.
+///
+/// The cut is the ring's own whole band, junction box and pavement included,
+/// because that is what the other row has to clear. The last twentieth is for
+/// the curve: the chords meet a degree or two squarer than the frontage lines
+/// they carry.
+pub const CORNER_MARGIN_MILLI: u32 = 1060
+
+/// The node a block's corner stands on, counted round the block from its south
+/// west node.
+@overflow(wrap)
+pub fn corner_i(i: u32, c: u32) -> u32 { if c == 1 || c == 2 { i + 1 } else { i } }
+
+@overflow(wrap)
+pub fn corner_j(j: u32, c: u32) -> u32 { if 2 <= c { j + 1 } else { j } }
+
+/// The magnitude of a wrapped difference, sign taken from the top bit.
+@overflow(wrap)
+pub fn mag_of(x: u32) -> u32 { if x > 2147483647 { 0 - x } else { x } }
+
+/// cot(theta / 2) at a block corner, in thousandths, from the two chords that
+/// meet there: (1 + cos) / sin, with cos and sin taken as the dot and cross of
+/// those chords over the product of their lengths. A chord pair that meets at
+/// nothing in particular would divide by zero, so the cross is floored at a
+/// thousandth of a radian's worth.
+@overflow(wrap)
+pub fn corner_cot_milli(i: u32, j: u32, c: u32, seed: u32) -> u32 {
+    let back = c + 3 & 3
+    let ahead = c + 1 & 3
+    let o = game.town.lattice.site(corner_i(i, c), corner_j(j, c), seed)
+    let a = game.town.lattice.site(corner_i(i, back), corner_j(j, back), seed)
+    let b = game.town.lattice.site(corner_i(i, ahead), corner_j(j, ahead), seed)
+    let ux = a.x - o.x
+    let uz = a.z - o.z
+    let vx = b.x - o.x
+    let vz = b.z - o.z
+    let cross = std.num.max(mag_of(ux * vz - uz * vx), 1)
+    let dot = mag_of(ux * vx + uz * vz)
+    let den = length(o, a) * length(o, b)
+    std.num.min(base.div(den + dot, std.num.max(cross / 1000, 1)), 3000)
+}
+
+/// How deep one side's band of a ring stands from its street's centre line.
+@overflow(wrap)
+pub fn band_cm(i: u32, j: u32, side: u32, ring: u32) -> u32 {
+    kerb_cm(i, j, side) + back_cm(ring) + ROW_DEPTH_CM
+}
+
+@overflow(wrap)
+pub fn mitre_cut_cm(i: u32, j: u32, side: u32, corner: u32, ring: u32, seed: u32) -> u32 {
+    let spread = corner_cot_milli(i, j, corner, seed) * CORNER_MARGIN_MILLI / 1000
+    band_cm(i, j, side, ring) * spread / 1000
+}
+
+/// Where the row starts and ends: those two cuts, laid on the ground.
+///
+/// A curve's parameter is not its length. Between two nodes the handle a sixth
+/// of the way past each end makes the parameter run as much as a third slower
+/// than the chord, so a cut taken as a share of `side_len` lands short of the
+/// corner it means to clear — ten metres short on a fifty-metre cut. So the cut
+/// is found on the street instead: the point whose distance from the node is the
+/// cut, squared on both sides so nothing here takes a root, and six steps of a
+/// thousand-and-twenty-fourth, which leave the row within a metre of where it
+/// belongs.
+///
+/// The point is the street's own centre line rather than the frontage line, and
+/// the frontage stands a kerb away from it, so the row lands a few per cent
+/// further out than the cut asks. That is the direction a mitre should err in.
+@overflow(wrap)
+pub fn cut_step(
+    steps: u32,
+    c: game.town.streets.Curve,
+    o: game.town.lattice.Pt,
+    far: bool,
+    cm: u32,
+    move lo: u32,
+    move hi: u32,
+) -> u32 {
+    for _ in 0..steps {
+        let mid = lo + hi >> 1
+        let t = if far { 1024 - mid } else { mid }
+        let q = game.town.streets.at(c, t)
+        let dx = q.x - o.x
+        let dz = q.z - o.z
+        let short = cm * cm <= dx * dx + dz * dz
+        lo = if short { lo } else { mid }
+        hi = if short { mid } else { hi }
+    }
+    lo
+}
+
+pub fn cut_from(i: u32, j: u32, side: u32, far: bool, cm: u32, seed: u32) -> u32 {
+    let c = game.town.streets.curve_of(side_i(i, side), side_j(j, side), side_dir(side), seed)
+    let o = if far {
+        game.town.lattice.site(far_i(i, side), far_j(j, side), seed)
+    } else {
+        game.town.lattice.site(side_i(i, side), side_j(j, side), seed)
+    }
+    cut_step(6, c, o, far, cm, 0, 1024)
+}
+
+pub fn near_t(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    cut_from(
+        i,
+        j,
+        side,
+        false,
+        std.num.max(
+            game.town.junction.mouth_cm(side_i(i, side), side_j(j, side), side_dir(side), seed),
+            mitre_cut_cm(i, j, side, side, ring, seed),
+        ),
+        seed,
+    )
+}
+
+/// The span between the two cuts. A street shorter than its own cuts has no
+/// frontage at all, and says so instead of wrapping round to a huge one.
+@overflow(wrap)
+pub fn span_t(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    let taken = near_t(i, j, side, ring, seed)
+        + cut_from(
+            i,
+            j,
+            side,
+            true,
+            std.num.max(
+                game.town.junction.mouth_cm(
+                    far_i(i, side),
+                    far_j(j, side),
+                    game.town.junction.opposite(side_dir(side)),
+                    seed,
+                ),
+                mitre_cut_cm(i, j, side, side + 1 & 3, ring, seed),
+            ),
+            seed,
+        )
+    if taken < 1024 { 1024 - taken } else { 0 }
+}
+
+/// The frontage a block can build on, in centimetres.
+@overflow(wrap)
+pub fn frontage_cm(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    span_t(i, j, side, ring, seed) * side_len(i, j, side, seed) >> 10
+}
+
+/// A frontage lot is a shop-house six metres across; the rings behind take
+/// kampung plots eleven metres across, which is what a yard and a terrace need.
+/// The count follows the frontage, so a lot is never narrower than its pitch —
+/// `lots` lots share the frontage exactly, and `lots` is the frontage divided by
+/// the pitch, so the share cannot fall below the pitch itself.
+pub fn pitch_of(ring: u32) -> u32 { if ring == 0 { 600 } else { 1100 } }
+
+@overflow(wrap)
+pub fn lots_on(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    if side_open(i, j, side) {
+        std.num.min(base.div(frontage_cm(i, j, side, ring, seed), pitch_of(ring) + LOT_GAP_CM), 24)
+    } else {
+        0
+    }
+}
+
+/// The share of the frontage a lot takes, less the gap it leaves.
+@overflow(wrap)
+pub fn lot_width(i: u32, j: u32, side: u32, ring: u32, seed: u32) -> u32 {
+    let lots = lots_on(i, j, side, ring, seed)
+    let share = base.div(frontage_cm(i, j, side, ring, seed), std.num.max(lots, 1))
+    if lots == 0 { 0 } else { share - std.num.min(share, LOT_GAP_CM) }
+}
+
+/// The fraction of the street where lot t of a frontage starts.
+@overflow(wrap)
+pub fn lot_edge_t(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32) -> u32 {
+    near_t(i, j, side, ring, seed)
+        + base.div(
+            t * span_t(i, j, side, ring, seed),
+            std.num.max(lots_on(i, j, side, ring, seed), 1),
+        )
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub enum LotKind {
+    Ruko
+    Warung
+    House
+    Kos
+    Petak
+    Filler
+    Minimarket
+    Bengkel
+    Gudang
+}
+
+/// What a kind needs of its lot: the frontage it cannot be narrower than, and
+/// the depth it takes out of its ring. The renderer draws every building to
+/// exactly its lot, so these two numbers are the whole of the non-overlap
+/// argument — a lot is cut at least `min` wide, and no kind is deeper than a
+/// ring.
+pub fn kind_min_cm(k: LotKind) -> u32 {
+    match k {
+        .Ruko => 450
+        .Warung => 350
+        .House => 700
+        .Kos => 520
+        .Petak => 340
+        .Filler => 500
+        .Minimarket | .Bengkel => 800
+        .Gudang => 900
+    }
+}
+
+pub fn kind_depth_cm(k: LotKind) -> u32 {
+    match k {
+        .Ruko => 1200
+        .Warung => 500
+        .House => 1200
+        .Kos => 1000
+        .Petak => 800
+        .Filler => 1000
+        .Minimarket => 1200
+        .Bengkel => 1100
+        .Gudang => 1200
+    }
+}
+
+pub fn kind_fits(k: LotKind, w: u32) -> bool { kind_min_cm(k) <= w }
+
+/// The frontage ring is shop-houses and the rings behind are kampung plots. A
+/// kind is chosen only from those that fit the lot it will stand in, and the
+/// narrowest kind of its ring is the fallback, so no roll can ask for a building
+/// wider than the ground under it.
+pub fn kind_pick(frontage: bool, w: u32, roll: u32) -> LotKind {
+    if frontage {
+        if roll < 78 {
+            if kind_fits(.Ruko, w) { .Ruko } else { .Warung }
+        } else {
+            .Warung
+        }
+    } else if roll < 42 {
+        if kind_fits(.House, w) { .House } else { .Petak }
+    } else if roll < 66 {
+        if kind_fits(.Kos, w) { .Kos } else { .Petak }
+    } else {
+        .Petak
+    }
+}
+
+@overflow(wrap)
+pub fn kind_of(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32) -> LotKind {
+    let roll = game.town.lattice.mix(t + ring * 31, seed + side * 7) % 100
+    kind_pick(ring == 0, lot_width(i, j, side, ring, seed), roll)
+}
+
+/// Every roll the picker can see, at one width: the law that a kind fits the lot
+/// it is chosen for, checked over the whole roll space rather than sampled.
+@overflow(wrap)
+pub fn every_roll_fits(count: u32, frontage: bool, w: u32) -> bool {
+    for roll in 0..count {
+        if !kind_fits(kind_pick(frontage, w, roll), w) { return false }
+    }
+    true
+}
+
+/// A lot is a cell of its band, not a rectangle: four corners, the front two on
+/// the frontage line and the back two `depth` behind them. A cell tiles its band
+/// exactly — the edge it shares with the next lot is the same radial line for
+/// both — so a row can follow a bent street without a gap and without a clash,
+/// and the back edge may be shorter than the front, which is the trapezoid an
+/// offset subdivision gives at a corner. `w` is the front edge, the width a kind
+/// is chosen against; `x, z` is the middle of the four corners.
+@derive(Copy, Eq, wire.Wire)
+pub struct Lot {
+    x: u32,
+    z: u32,
+    fx: game.town.lattice.Signed,
+    fz: game.town.lattice.Signed,
+    w: u32,
+    d: u32,
+    kind: LotKind,
+    ax: u32,
+    az: u32,
+    bx: u32,
+    bz: u32,
+    cx: u32,
+    cz: u32,
+    dx: u32,
+    dz: u32,
+}
+
+/// An even ring faces the street it stands on; an odd ring faces the gang behind
+/// the ring in front of it.
+pub fn outward(ring: u32) -> bool { ring & 1 == 0 }
+
+pub fn lot_of(
+    x: u32,
+    z: u32,
+    w: u32,
+    d: u32,
+    kind: LotKind,
+    face: game.town.streets.Unit,
+    a: game.town.lattice.Pt,
+    b: game.town.lattice.Pt,
+    c: game.town.lattice.Pt,
+    e: game.town.lattice.Pt,
+) -> Lot {
+    Lot {
+        x,
+        z,
+        fx: face.x,
+        fz: face.z,
+        w,
+        d,
+        kind,
+        ax: a.x,
+        az: a.z,
+        bx: b.x,
+        bz: b.z,
+        cx: c.x,
+        cz: c.z,
+        dx: e.x,
+        dz: e.z,
+    }
+}
+
+/// One lot: its footprint centre, the way its front looks, its width and depth.
+/// The lot is a rectangle on its own tangent, its front edge `w` wide and square
+/// to the street at its middle, and it stands `depth` deep from the frontage
+/// line. Two lots of a row are therefore one gap apart along the street and
+/// nothing else, whatever their depths.
+@overflow(wrap)
+pub fn lot_at(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32) -> Lot {
+    let kind = kind_of(i, j, side, ring, t, seed)
+    let depth = kind_depth_cm(kind)
+    let t0 = lot_edge_t(i, j, side, ring, t, seed)
+    let t1 = lot_edge_t(i, j, side, ring, t + 1, seed)
+    let mid = t0 + t1 >> 1
+    let c = game.town.streets.curve_of(side_i(i, side), side_j(j, side), side_dir(side), seed)
+    let f = frame_on(c, side, mid)
+    let near = back_cm(ring)
+    let far = near + depth
+    let a = front_pt(i, j, side, t0, near, seed)
+    let b = front_pt(i, j, side, t1, near, seed)
+    let bc = front_pt(i, j, side, t1, far, seed)
+    let ad = front_pt(i, j, side, t0, far, seed)
+    let w = length(a, b)
+    let here = mid_pt(mid_pt(a, bc), mid_pt(ad, b))
+    let inner = game.town.streets.Unit { x: f.nx, z: f.nz }
+    lot_of(
+        here.x,
+        here.z,
+        w,
+        depth,
+        kind,
+        if outward(ring) { negate_vec(inner) } else { inner },
+        a,
+        b,
+        bc,
+        ad,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The core of a block
+//
+// The rings stop where the block runs out of depth, and what is left in the
+// middle is a kampung grid: lots on lanes three metres wide, cut from the
+// block's own patch, so the grid follows the block instead of a chord across
+// it. Every cell is one lot, and the lane between two cells is the gang the
+// lots face. The grid is the same offset subdivision the rings use, one level
+// further in.
+// ---------------------------------------------------------------------------
+
+/// The widest kerb any of the block's four streets asks for.
+pub fn kerb_widest(i: u32, j: u32) -> u32 {
+    std.num.max(
+        std.num.max(kerb_cm(i, j, 0), kerb_cm(i, j, 1)),
+        std.num.max(kerb_cm(i, j, 2), kerb_cm(i, j, 3)),
+    )
+}
+
+/// A street between two nodes bows away from the chord between them, and a row
+/// stands on the street, not on the chord: the bow is what keeps a deep lot from
+/// reaching the core. A Catmull-Rom segment never bows past a sixth of the second
+/// difference the wave can make, so a sixth of the swing bounds every street in
+/// the town without sampling one.
+pub fn bulge_cm() -> u32 { game.town.streets.swing_cm() >> 3 }
+
+/// How far the core stands from the block's edge.
+@overflow(wrap)
+pub fn core_margin_cm(i: u32, j: u32, seed: u32) -> u32 {
+    kerb_widest(i, j) + bulge_cm() + 50 + rings_in(i, j, seed) * (ROW_DEPTH_CM + GANG_CM)
+}
+
+/// The core needs the middle of the block, not four streets round it. A block
+/// loses a side where a street stops short into a T or where the river runs, and
+/// that side carries no frontage, but the ground in the middle is still the
+/// block's own and still gets built. Only a block too narrow for its own
+/// frontages has no middle to speak of.
+@overflow(wrap)
+pub fn core_ready(i: u32, j: u32, seed: u32) -> bool {
+    let m = core_margin_cm(i, j, seed)
+    2 * m + 600 < std.num.min(block_depth(i, j, seed), block_width(i, j, seed))
+}
+
+/// A point of the core, given in thousand-and-twenty-fourths of the core itself,
+/// placed on the block's patch. Nothing here is pushed along a frame, so the four
+/// corners are the patch's own corners and the grid cannot fold.
+@overflow(wrap)
+pub fn core_at(i: u32, j: u32, u: u32, v: u32, seed: u32) -> game.town.lattice.Pt {
+    let m = core_margin_cm(i, j, seed)
+    let w = std.num.max(block_width(i, j, seed), 1)
+    let d = std.num.max(block_depth(i, j, seed), 1)
+    let bu = base.div(m * 1024 + u * (w - std.num.min(w, 2 * m)), w)
+    let bv = base.div(m * 1024 + v * (d - std.num.min(d, 2 * m)), d)
+    quad_point(
+        game.town.lattice.site(i, j, seed),
+        game.town.lattice.site(i + 1, j, seed),
+        game.town.lattice.site(i + 1, j + 1, seed),
+        game.town.lattice.site(i, j + 1, seed),
+        bu,
+        bv,
+    )
+}
+
+@overflow(wrap)
+pub fn core_width(i: u32, j: u32, seed: u32) -> u32 {
+    block_width(i, j, seed) - std.num.min(block_width(i, j, seed), 2 * core_margin_cm(i, j, seed))
+}
+
+@overflow(wrap)
+pub fn core_depth(i: u32, j: u32, seed: u32) -> u32 {
+    block_depth(i, j, seed) - std.num.min(block_depth(i, j, seed), 2 * core_margin_cm(i, j, seed))
+}
+
+/// Cells are 12 m wide at their nominal share, so the lane between two of them
+/// is 3 m and the lot between two lanes is 9 m: a kampung plot with a yard.
+pub const CORE_PITCH_CM: u32 = 1200
+
+/// Cells no wider than the pitch: round up, so a cell never grows past the yard
+/// it is meant to leave.
+@overflow(wrap)
+pub fn cells_of(room_cm: u32) -> u32 { (room_cm + (CORE_PITCH_CM - 1)) / CORE_PITCH_CM }
+
+pub fn core_built(i: u32, j: u32, seed: u32) -> bool { core_ready(i, j, seed) }
+
+pub fn core_lots_w(i: u32, j: u32, seed: u32) -> u32 {
+    if core_built(i, j, seed) {
+        std.num.min(std.num.max(cells_of(core_width(i, j, seed)), 1), 8)
+    } else {
+        0
+    }
+}
+
+pub fn core_lots_d(i: u32, j: u32, seed: u32) -> u32 {
+    if core_built(i, j, seed) {
+        std.num.min(std.num.max(cells_of(core_depth(i, j, seed)), 1), 8)
+    } else {
+        0
+    }
+}
+
+/// What one column, or one row, of a core takes of its thousand: seven tenths to
+/// one and a half, dealt from the block's own seed. A kampung is not a grid of
+/// equal squares — a plot is 6 m at one end of the lane and 14 m at the other —
+/// and a block whose middle is one cell size repeated is the thing that reads as
+/// a car park from above.
+@overflow(wrap)
+pub fn core_share(i: u32, j: u32, k: u32, seed: u32, across: bool) -> u32 {
+    let salt: u32 = if across { 3 } else { 97 }
+    let roll = game.town.lattice.mix(k + salt, seed + i * 31 + j * 17) % 100
+    700 + roll * 8
+}
+
+/// The shares of the first `k` columns, or rows, added up. Every cell of a core
+/// is cut from these, so the cells tile the core exactly however uneven they are.
+@overflow(wrap)
+pub fn core_weight(k: u32, i: u32, j: u32, seed: u32, across: bool) -> u32 {
+    let total: u32 = 0
+    for c in 0..k { total += core_share(i, j, c, seed, across) }
+    total
+}
+
+/// The edge of column, or row, `k` in thousand-and-twenty-fourths of the core.
+@overflow(wrap)
+pub fn core_edge(k: u32, i: u32, j: u32, seed: u32, across: bool, n: u32) -> u32 {
+    let total = std.num.max(core_weight(n, i, j, seed, across), 1)
+    base.div(core_weight(k, i, j, seed, across) * 1024, total)
+}
+
+/// A yard block keeps its square rather than losing its middle: the cells whose
+/// own middle sits within a third of the core's middle are left open, and the
+/// grid is built round them. That is the alun-alun a kelurahan keeps — a lapangan
+/// with a row of shops on every side of it — and not a field with one row of
+/// houses along two of its edges.
+@overflow(wrap)
+pub fn core_mid(i: u32, j: u32, k: u32, across: bool, seed: u32) -> bool {
+    let n = if across { core_lots_w(i, j, seed) } else { core_lots_d(i, j, seed) }
+    let mid = core_edge(k, i, j, seed, across, n) + core_edge(k + 1, i, j, seed, across, n) >> 1
+    let apart = if 512 <= mid { mid - 512 } else { 512 - mid }
+    apart < 160
+}
+
+/// A boundary between two core cells is a gang or a shared wall, decided by the
+/// block's own seed: a gang a little under half the time, three metres wide, and
+/// a wall gap where two houses stand against each other. That is what a kampung
+/// looks like from above — terraces, broken by lanes that go somewhere.
+@overflow(wrap)
+pub fn core_boundary_lane(i: u32, j: u32, k: u32, across: bool, seed: u32) -> bool {
+    let salt: u32 = if across { 11 } else { 71 }
+    let roll = game.town.lattice.mix(k + salt, seed + i * 29 + j * 43) % 100
+    roll < 46
+}
+
+/// The gap one side of a boundary takes: half a gang, or half a wall gap.
+pub fn core_lane_cm(i: u32, j: u32, k: u32, across: bool, seed: u32) -> u32 {
+    if core_boundary_lane(i, j, k, across, seed) { 150 } else { 5 }
+}
+
+/// Some cells are not built at all: an eighth of them stand open as a kebun, a
+/// yard with a tree in it, which is where a kampung keeps its shade.
+@overflow(wrap)
+pub fn core_garden(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    let roll = game.town.lattice.mix(a + b * 13, seed + i * 61 + j * 19) % 100
+    roll < 13
+}
+
+pub fn core_open(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    block_yard(i, j, seed)
+            && core_mid(i, j, a, true, seed)
+            && core_mid(i, j, b, false, seed)
+        || core_built(i, j, seed) && core_garden(i, j, a, b, seed)
+}
+
+/// A core lot faces its lane: rows alternate, so both sides of a lane have a
+/// front, and every lot in the middle of a block still faces something. The lane
+/// runs between two rows, and the houses along one row share their side walls,
+/// which is what makes a kampung row a terrace and not a row of detached boxes.
+@overflow(wrap)
+pub fn core_face(i: u32, j: u32, b: u32, seed: u32) -> game.town.streets.Unit {
+    let p = game.town.lattice.site(i, j, seed)
+    let q = game.town.lattice.site(i, j + 1, seed)
+    let deep = block_depth(i, j, seed)
+    let ux = unit(p.x, q.x, deep)
+    let uz = unit(p.z, q.z, deep)
+    if b & 1 == 0 {
+        game.town.streets.Unit { x: ux, z: uz }
+    } else {
+        game.town.streets.Unit { x: negate(ux), z: negate(uz) }
+    }
+}
+
+/// What stands in a core cell: the kampung mix, drawn from the cell's own roll
+/// and narrowed to the kinds that fit the ground the cell actually got. A cell
+/// too narrow for a house is a petak, and the widths differ by design, so one
+/// block shows a shop-house, a boarding house and a yard's worth of sheds.
+pub fn fits_or(k: LotKind, other: LotKind, w: u32) -> LotKind {
+    if kind_fits(k, w) { k } else { other }
+}
+
+/// One roll, one kind, out of the catalogue the renderer carries: a house, a
+/// boarding house, a pengisi, a shop-house, a warung, a warehouse, a minimarket
+/// or a workshop, each where the cell's own ground is wide enough for it and a
+/// petak where it is not. The roll is the cell's, so two cells side by side are
+/// two different buildings and no block is one recipe.
+pub fn core_kind_pick(w: u32, roll: u32) -> LotKind {
+    if roll < 20 {
+        fits_or(.House, .Petak, w)
+    } else if roll < 38 {
+        fits_or(.Kos, .Petak, w)
+    } else if roll < 54 {
+        fits_or(.Filler, .Petak, w)
+    } else if roll < 68 {
+        fits_or(.Ruko, .Warung, w)
+    } else if roll < 78 {
+        fits_or(.Warung, .Petak, w)
+    } else if roll < 86 {
+        fits_or(.Gudang, .Petak, w)
+    } else if roll < 93 {
+        fits_or(.Minimarket, .Petak, w)
+    } else {
+        fits_or(.Bengkel, .Petak, w)
+    }
+}
+
+@overflow(wrap)
+pub fn core_kind(i: u32, j: u32, a: u32, b: u32, seed: u32, w: u32) -> LotKind {
+    let roll = game.town.lattice.mix(a + b * 7, seed + i * 37 + j * 53) % 100
+    core_kind_pick(w, roll)
+}
+
+/// One cell of a core: its own four edges, a wall gap in from the two sides it
+/// shares with the houses beside it and a lane in from the two it shares with the
+/// lane behind, and the kind that fits the ground it got. Nothing is shared with
+/// the cell beside it but the edge itself, so a core tiles whether its cells are
+/// equal or not.
+@overflow(wrap)
+pub fn core_lot_at(i: u32, j: u32, a: u32, b: u32, seed: u32) -> Lot {
+    let nw = core_lots_w(i, j, seed)
+    let nd = core_lots_d(i, j, seed)
+    let wide = std.num.max(core_width(i, j, seed), 1)
+    let deep = std.num.max(core_depth(i, j, seed), 1)
+    let u0 = core_edge(a, i, j, seed, true, nw)
+    let u1 = core_edge(a + 1, i, j, seed, true, nw)
+    let v0 = core_edge(b, i, j, seed, false, nd)
+    let v1 = core_edge(b + 1, i, j, seed, false, nd)
+    let lu0 = std.num.min(base.div(core_lane_cm(i, j, a, true, seed) * 512, wide), u1 - u0 >> 1)
+    let lu1 = std.num.min(base.div(core_lane_cm(i, j, a + 1, true, seed) * 512, wide), u1 - u0 >> 1)
+    let lv0 = std.num.min(base.div(core_lane_cm(i, j, b, false, seed) * 512, deep), v1 - v0 >> 1)
+    let lv1 = std.num.min(
+        base.div(core_lane_cm(i, j, b + 1, false, seed) * 512, deep),
+        v1 - v0 >> 1,
+    )
+    let w = wide * (u1 - u0 - (lu0 + lu1)) >> 10
+    let d = deep * (v1 - v0 - (lv0 + lv1)) >> 10
+    let c0 = core_at(i, j, u0 + lu0, v0 + lv0, seed)
+    let c1 = core_at(i, j, u1 - lu1, v0 + lv0, seed)
+    let c2 = core_at(i, j, u1 - lu1, v1 - lv1, seed)
+    let c3 = core_at(i, j, u0 + lu0, v1 - lv1, seed)
+    let here = mid_pt(mid_pt(c0, c2), mid_pt(c1, c3))
+    lot_of(
+        here.x,
+        here.z,
+        w,
+        d,
+        core_kind(i, j, a, b, seed, w),
+        core_face(i, j, a, seed),
+        c0,
+        c1,
+        c2,
+        c3,
+    )
+}
+
+/// The edges of a core, walked by counting up: each one stands past the last, so
+/// the cells of a core tile its ground however uneven the shares that cut them.
+@overflow(wrap)
+pub fn core_edges_rise(count: u32, i: u32, j: u32, across: bool, seed: u32) -> bool {
+    for k in 0..count {
+        let n = if across { core_lots_w(i, j, seed) } else { core_lots_d(i, j, seed) }
+        let ok = n <= k
+            || core_edge(k, i, j, seed, across, n) <= core_edge(k + 1, i, j, seed, across, n)
+        if !ok { return false }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Reading the lots back, so a law can walk a block.
+// ---------------------------------------------------------------------------
+
+pub fn lot_inside(l: Lot) -> bool { 0 < l.x && l.x < 90000 && 0 < l.z && l.z < 90000 }
+
+/// The first and last lot of every row of a block, walked by counting sides up
+/// over all the rings the block has. Between them they carry the ends of every
+/// row, which is where a lot could leave the town.
+@overflow(wrap)
+pub fn rows_walk(count: u32, side: u32, i: u32, j: u32, seed: u32) -> bool {
+    for ring in 0..count {
+        let lots = lots_on(i, j, side, ring, seed)
+        let ok = lots == 0
+            || lot_inside(lot_at(i, j, side, ring, 0, seed))
+                && lot_inside(lot_at(i, j, side, ring, lots - 1, seed))
+        if !ok { return false }
+    }
+    true
+}
+
+@overflow(wrap)
+pub fn sides_inside(count: u32, i: u32, j: u32, seed: u32) -> bool {
+    for side in 0..count {
+        if !rows_walk(rings_in(i, j, seed), side, i, j, seed) { return false }
+    }
+    true
+}
+
+/// Every lot of a block fits the kind that stands in it: the kind is never wider
+/// than the lot it was chosen for, and never deeper than a ring.
+@overflow(wrap)
+pub fn lots_fit(count: u32, side: u32, ring: u32, i: u32, j: u32, seed: u32) -> bool {
+    for t in 0..count {
+        let live = t < lots_on(i, j, side, ring, seed)
+        let kind = kind_of(i, j, side, ring, t, seed)
+        let ok = !live
+            || kind_min_cm(kind) <= lot_width(i, j, side, ring, seed)
+                && kind_depth_cm(kind) <= ROW_DEPTH_CM
+        if !ok { return false }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// The corners, read back
+//
+// The mitre leans on one fact about the field: no block corner is sharper than a
+// sine of seventeen twentieths, which is the fifty-eight degrees a mitre of
+// cot(theta/2) spreads to under two. That is a property of this lattice, so it is
+// a law and not a promise.
+//
+// The sine arrives as the cross product of the two chords that meet at the
+// corner, over the product of their lengths. Wrapped differences are two's
+// complement, so a product of them is the signed product and the sign is the top
+// bit; the comparison is taken a twentieth at a time so no product leaves a
+// thirty-two-bit number.
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+pub fn every_corner(count: u32, i: u32, j: u32, seed: u32) -> bool {
+    for c in 0..count {
+        let back = c + 3 & 3
+        let ahead = c + 1 & 3
+        let o = game.town.lattice.site(corner_i(i, c), corner_j(j, c), seed)
+        let a = game.town.lattice.site(corner_i(i, back), corner_j(j, back), seed)
+        let b = game.town.lattice.site(corner_i(i, ahead), corner_j(j, ahead), seed)
+        let ux = a.x - o.x
+        let uz = a.z - o.z
+        let vx = b.x - o.x
+        let vz = b.z - o.z
+        let cross = mag_of(ux * vz - uz * vx)
+        let share = length(o, a) * length(o, b) / 20 * 17
+        let ok = share <= cross
+        if !ok { return false }
+    }
+    true
+}
+
+/// Every corner of every block in the field, walked by counting the lattice up.
+@overflow(wrap)
+pub fn every_block_corner(count: u32, seed: u32) -> bool {
+    for n in 0..count {
+        let i = n % game.town.lattice.COLS
+        let j = n / game.town.lattice.COLS
+        let ok = !block_exists(i, j) || every_corner(4, i, j, seed)
+        if !ok { return false }
+    }
+    true
+}

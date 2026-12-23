@@ -1,0 +1,251 @@
+// lajur — the town: The pavement: one prop in front of every frontage lot.
+// `page/town.blood` names the town's functions for the page.
+namespace game.town.pavement
+
+// ===========================================================================
+// The pavement: one prop in front of every frontage lot
+//
+// A tree, a hedge, a pole or a pot stands on the pavement in front of each lot
+// of a block's frontage ring, on that lot's own centre line. Two props are
+// therefore one lot apart, and no lot is cut narrower than twice the widest
+// crown, so no two crowns can meet — which is the Permen PU 05/PRT/M/2012 rule
+// that street trees are set out at their crown diameter, kept by construction
+// instead of by test. Nothing is sampled and nothing is rejected.
+//
+// The prop stands half a metre off the kerb, the planting line the same
+// regulation sets, and within twenty metres of a junction only low planting
+// stands, so the approach keeps the sight distance the guideline asks of it.
+// Poles stand on one pavement of each street, one every seventh lot: seven lots
+// of six metres is PLN's span for a low-voltage line.
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire)
+pub enum PropKind {
+    Mangga
+    Palm
+    Kamboja
+    Semak
+    Pole
+    Pot
+}
+
+/// The ground a prop takes: half a crown for a tree, half its length for a hedge
+/// and a small footprint for furniture. The view draws a tree to this radius.
+pub fn crown_cm(k: PropKind) -> u32 {
+    match k {
+        .Mangga => 220
+        .Palm => 200
+        .Kamboja => 130
+        .Semak => 150
+        .Pole => 20
+        .Pot => 70
+    }
+}
+
+/// The widest crown any prop reaches. A lot has to hold two of them.
+pub const WIDEST_CROWN_CM: u32 = 220
+
+/// How far a prop stands from its street's centre line: half a metre off the
+/// kerb, which is inside the pavement and in front of every building.
+@overflow(wrap)
+pub fn prop_off_cm(i: u32, j: u32, side: u32) -> u32 {
+    game.town.junction.half_cm(game.town.junction.street_of(
+            game.town.blocks.side_i(i, side),
+            game.town.blocks.side_j(j, side),
+            game.town.blocks.side_dir(side),
+        ))
+        + 50
+}
+
+/// Within twenty metres of a junction only low planting stands. The lot is
+/// measured from the node, not from the end of the frontage, because the mouth
+/// already stands a kerb return and half the crossing street away from it.
+@overflow(wrap)
+pub fn prop_low(i: u32, j: u32, side: u32, t: u32, seed: u32) -> bool {
+    let w = game.town.blocks.lot_width(i, j, side, 0, seed)
+    let at = t * w + (w >> 1)
+    let near = game.town.junction.mouth_cm(
+        game.town.blocks.side_i(i, side),
+        game.town.blocks.side_j(j, side),
+        game.town.blocks.side_dir(side),
+        seed,
+    )
+    let far = game.town.junction.mouth_cm(
+        game.town.blocks.far_i(i, side),
+        game.town.blocks.far_j(j, side),
+        game.town.junction.opposite(game.town.blocks.side_dir(side)),
+        seed,
+    )
+    near + at < 2200 || far + (game.town.blocks.frontage_cm(i, j, side, 0, seed) - at) < 2200
+}
+
+/// A pole every seventh lot, on one pavement of each street.
+pub fn prop_pole(side: u32, t: u32) -> bool { side < 2 && t % 7 == 3 }
+
+@overflow(wrap)
+pub fn prop_kind(i: u32, j: u32, side: u32, t: u32, seed: u32) -> PropKind {
+    let roll = game.town.lattice.mix(t + side * 17, seed + i * 13) % 100
+    if prop_pole(side, t) {
+        .Pole
+    } else if prop_low(i, j, side, t, seed) {
+        .Semak
+    } else if roll < 52 {
+        .Mangga
+    } else if roll < 78 {
+        .Palm
+    } else if roll < 90 {
+        .Kamboja
+    } else {
+        .Pot
+    }
+}
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Prop { x: u32, z: u32, r: u32, kind: PropKind }
+
+/// The prop in front of lot t of a frontage: the lot's centre line, moved back
+/// out to the planting line.
+@overflow(wrap)
+pub fn prop_at(i: u32, j: u32, side: u32, t: u32, seed: u32) -> Prop {
+    let mid = game.town.blocks.lot_edge_t(i, j, side, 0, t, seed)
+            + game.town.blocks.lot_edge_t(i, j, side, 0, t + 1, seed)
+        >> 1
+    let kind = prop_kind(i, j, side, t, seed)
+    let c = game.town.streets.curve_of(
+        game.town.blocks.side_i(i, side),
+        game.town.blocks.side_j(j, side),
+        game.town.blocks.side_dir(side),
+        seed,
+    )
+    let here = game.town.blocks.advance(
+        game.town.streets.at(c, mid),
+        game.town.blocks.frame_on(c, side, mid),
+        prop_off_cm(i, j, side),
+    )
+    Prop { x: here.x, z: here.z, r: crown_cm(kind), kind }
+}
+
+/// A prop stands between the kerb and the far side of the pavement: never in the
+/// carriageway, never where the buildings begin.
+@overflow(wrap)
+pub fn prop_on_pavement(i: u32, j: u32, side: u32) -> bool {
+    let half = game.town.junction.half_cm(game.town.junction.street_of(
+        game.town.blocks.side_i(i, side),
+        game.town.blocks.side_j(j, side),
+        game.town.blocks.side_dir(side),
+    ))
+    half < prop_off_cm(i, j, side) && prop_off_cm(i, j, side) < half + game.town.blocks.PAVEMENT_CM
+}
+
+/// Where the tree of an open cell stands: the middle of the cell, and a kind
+/// drawn from the cell's own roll, so the shade in a block is not one species.
+@overflow(wrap)
+pub fn core_tree_kind(i: u32, j: u32, a: u32, b: u32, seed: u32) -> PropKind {
+    let roll = game.town.lattice.mix(a + b * 29, seed + i * 7 + j * 23) % 100
+    if roll < 40 { .Mangga } else if roll < 70 { .Palm } else { .Kamboja }
+}
+
+@overflow(wrap)
+pub fn core_tree(i: u32, j: u32, a: u32, b: u32, seed: u32) -> Prop {
+    let nw = game.town.blocks.core_lots_w(i, j, seed)
+    let nd = game.town.blocks.core_lots_d(i, j, seed)
+    let u = game.town.blocks.core_edge(a, i, j, seed, true, nw)
+            + game.town.blocks.core_edge(a + 1, i, j, seed, true, nw)
+        >> 1
+    let v = game.town.blocks.core_edge(b, i, j, seed, false, nd)
+            + game.town.blocks.core_edge(b + 1, i, j, seed, false, nd)
+        >> 1
+    let kind = core_tree_kind(i, j, a, b, seed)
+    let p = game.town.blocks.core_at(i, j, u, v, seed)
+    Prop { x: p.x, z: p.z, r: crown_cm(kind), kind }
+}
+
+/// Every prop of a frontage, walked by counting lots up: two crowns are narrower
+/// than the lot between them, and a tree never stands near a junction.
+@overflow(wrap)
+pub fn props_apart(count: u32, i: u32, j: u32, side: u32, seed: u32) -> bool {
+    for t in 0..count {
+        let next = t + 1
+        let live = next < game.town.blocks.lots_on(i, j, side, 0, seed)
+        let pair = crown_cm(prop_kind(i, j, side, t, seed))
+            + crown_cm(prop_kind(i, j, side, next, seed))
+        let ok = !live || pair <= game.town.blocks.lot_width(i, j, side, 0, seed)
+        if !ok { return false }
+    }
+    true
+}
+
+/// The frame of an approach: its own street's chord from the node, and the
+/// perpendicular to it, which is the left of travel. A mouth is square to the
+/// street it belongs to, not to the block beside it, so each approach brings its
+/// own frame.
+pub fn approach_frame(
+    i: u32,
+    j: u32,
+    d: game.town.streets.Dir,
+    seed: u32,
+) -> game.town.blocks.Frame {
+    game.town.blocks.frame_from(
+        game.town.lattice.site(i, j, seed),
+        game.town.streets.end_of(i, j, d, seed),
+    )
+}
+
+pub fn mouth_at(f: game.town.blocks.Frame, m: u32, h: u32, left: bool) -> game.town.lattice.Pt {
+    let sx = if left { game.town.blocks.negate(f.nx) } else { f.nx }
+    let sz = if left { game.town.blocks.negate(f.nz) } else { f.nz }
+    game.town.lattice.Pt {
+        x: game.town.blocks.push_along(game.town.blocks.push_along(f.origin.x, f.ux, m), sx, h),
+        z: game.town.blocks.push_along(game.town.blocks.push_along(f.origin.z, f.uz, m), sz, h),
+    }
+}
+
+/// One end of an approach's mouth: the point where its kerb stops.
+pub fn mouth_side(
+    i: u32,
+    j: u32,
+    d: game.town.streets.Dir,
+    left: bool,
+    seed: u32,
+) -> game.town.lattice.Pt {
+    mouth_at(
+        approach_frame(i, j, d, seed),
+        game.town.junction.mouth_cm(i, j, d, seed),
+        game.town.junction.half_cm(game.town.junction.street_of(i, j, d)),
+        left,
+    )
+}
+
+pub fn mouth_mid(i: u32, j: u32, d: game.town.streets.Dir, seed: u32) -> game.town.lattice.Pt {
+    mouth_at(approach_frame(i, j, d, seed), game.town.junction.mouth_cm(i, j, d, seed), 0, true)
+}
+
+/// Where the two kerbs of a corner would meet if the return were square: the
+/// control point of the fillet that rounds it. It is reached by taking b's half
+/// along a and a's half along b, so the corner is the same point from either
+/// side of it.
+pub fn corner_between(
+    i: u32,
+    j: u32,
+    a: game.town.streets.Dir,
+    b: game.town.streets.Dir,
+    seed: u32,
+) -> game.town.lattice.Pt {
+    let here = game.town.lattice.site(i, j, seed)
+    let own = approach_frame(i, j, a, seed)
+    let side = approach_frame(i, j, b, seed)
+    let h_side = game.town.junction.half_cm(game.town.junction.street_of(i, j, b))
+    let h_own = game.town.junction.half_cm(game.town.junction.street_of(i, j, a))
+    game.town.lattice.Pt {
+        x: game.town.blocks.push_along(
+            game.town.blocks.push_along(here.x, own.ux, h_side),
+            side.ux,
+            h_own,
+        ),
+        z: game.town.blocks.push_along(
+            game.town.blocks.push_along(here.z, own.uz, h_side),
+            side.uz,
+            h_own,
+        ),
+    }
+}

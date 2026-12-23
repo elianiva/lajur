@@ -1,0 +1,45 @@
+// Laws of the world: the endless lattice the lab draws, cell by cell.
+namespace game.world.laws
+
+// ===========================================================================
+// The world: an endless lattice of main roads, made one cell at a time
+//
+// These hold for every seed. Each decision below takes a handful of values, so
+// a law walks every value the hash can roll rather than one seed's rolls.
+// ===========================================================================
+
+// A main road may bend at a crossing, but it never ends there. A crossing with
+// both indices even may drop one of its four roads, and its neighbours never
+// can; the law tries every drop a crossing and its four neighbours may make,
+// for each parity a crossing can have.
+test "every crossing keeps two of its roads" {
+    assert game.world.every_crossing_keeps_two()
+}
+
+// Two collectors that meet a main road from either side meet it at one
+// crossing, or stand at least a fifth of the road apart: never a dog-leg of a
+// few metres. Every place a mouth can take is checked against its mirror.
+test "two collectors cross or stand a fifth of the road apart" {
+    assert game.world.narrowest_stagger() * 5 >= 1024
+}
+
+// PM 111/2015 Pasal 3 ayat (4): a lokal street is a residential road, 30 km/h,
+// and the arterials and collectors are urban roads, 50 km/h.
+test "a lokal street is thirty and a main road fifty" {
+    assert game.world.limit_of(.Lokal) == 30
+    assert game.world.limit_of(.Collector) == 50
+    assert game.world.limit_of(.Arterial) == 50
+}
+
+// Streets across a ring lane, a comb's teeth or a grid's, stand far enough
+// apart for two rows of lots back to back, at every density the field can
+// take.
+test "streets across a lane leave two rows of lots" {
+    assert game.world.every_cross_gap_holds_lots()
+}
+
+// Branches leave a street no nearer each other than the lokal floor, 20 m,
+// at every density.
+test "branches leave a street at least twenty metres apart" {
+    assert game.world.every_branch_gap_keeps_floor()
+}

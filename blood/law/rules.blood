@@ -1,0 +1,2229 @@
+// lajur — the executable model of Indonesian traffic law.
+//
+// The catalogue is data: each rule names the article that imposes the duty and
+// the article that punishes breaking it, with the penalty the statute states.
+// `laws_tests.blood` states what each rule requires.
+//
+// The adjudicator returns rule ids only, in ascending order.
+namespace law.rules
+
+@derive(Copy, Eq, std.Variants)
+pub enum Side {
+    Left
+    Right
+}
+
+@derive(Copy, Eq)
+pub enum Grade {
+    Flat
+    Uphill
+    Downhill
+}
+
+/// An officer's direction outranks a signal, a signal a sign, a sign a marking,
+/// and a marking the general rule.
+@derive(Copy, Eq)
+pub enum Tier {
+    Officer
+    Signal
+    Sign
+    Marking
+    General
+}
+
+@derive(Copy, Eq)
+pub enum Vehicle {
+    Motorcycle
+    Car
+    Truck
+    Bus
+    Bicycle
+}
+
+@derive(Copy, Eq)
+pub struct Road {
+    zone: law.model.Zone,
+    side: Side,
+    police_directs: bool,
+    obeys_officer: bool,
+    signal_red: bool,
+    sign_forbids: bool,
+    marking_forbids: bool,
+    railway_crossing: bool,
+    crossing_closed: bool,
+    roundabout: bool,
+    priority_user: PriorityUser,
+    goods_route_ok: bool,
+}
+
+/// Pasal 134 huruf a to g: the users who take priority, in the order the article
+/// lists them.
+@derive(Copy, Eq, std.Variants)
+pub enum PriorityUser {
+    NoPriority
+    Fire
+    Ambulance
+    Rescue
+    StateLeader
+    ForeignGuest
+    Funeral
+    Convoy
+}
+
+@derive(Copy, Eq)
+pub struct Payload {
+    vehicle: Vehicle,
+    weight: u32,
+    cc: u32,
+    passengers: u32,
+    sidecar: bool,
+    overloaded: bool,
+    carries_people_in_truck: bool,
+    special_goods: bool,
+    special_goods_ok: bool,
+}
+
+@derive(Copy, Eq)
+pub struct Equipment {
+    rider_helmet: bool,
+    passenger_helmet: bool,
+    seatbelt: bool,
+    cabin: bool,
+    night: bool,
+    lights_on: bool,
+    phone: bool,
+    technical: bool,
+    roadworthy: bool,
+    spare_kit: bool,
+    plate: bool,
+    interference: bool,
+    holds_vehicle: bool,
+}
+
+@derive(Copy, Eq)
+pub struct Motion {
+    speed: u32,
+    overtaking: bool,
+    overtake_side: Side,
+    front_signals_right: bool,
+    turning: bool,
+    indicates_turn: bool,
+    changing_lane: bool,
+    indicates_lane: bool,
+    racing: bool,
+    slowing: bool,
+    indicates_slow: bool,
+    stopping: bool,
+    parked_ok: bool,
+    emergency_stop: bool,
+    emergency_sign: bool,
+    leaves_accident: bool,
+    modified: bool,
+}
+
+@derive(Copy, Eq)
+pub struct Priority {
+    oncoming: bool,
+    oncoming_room: bool,
+    grade: Grade,
+    yields_to_uphill: bool,
+    pedestrian_waiting: bool,
+    yields_to_pedestrian: bool,
+    yields_to_emergency: bool,
+    at_junction: bool,
+    yields_right: bool,
+}
+
+@derive(Copy, Eq)
+pub struct Papers {
+    sim: bool,
+    sim_fits: bool,
+    stnk: bool,
+    kir: bool,
+    stops_at_terminal: bool,
+    manifest: bool,
+    passenger_insurance: bool,
+    crew_insurance: bool,
+}
+
+/// The action a mandatory-direction sign asks for, and the extra facts a sign
+/// rule reads that the rest of the scenario does not carry.
+@derive(Copy, Eq, std.Variants)
+pub enum Turn {
+    NoTurn
+    TurnLeft
+    TurnRight
+    TurnBack
+}
+
+/// Which of the lanes in the direction of travel, Pasal 108 ayat (3) and (4).
+@derive(Copy, Eq, std.Variants)
+pub enum Lane {
+    LaneLeft
+    LaneRight
+}
+
+/// Pasal 116 ayat (2): the grounds that ask a driver to slow down.
+@derive(Copy, Eq, std.Variants)
+pub enum Hazard {
+    NoHazard
+    PassingBus
+    AnimalDrawn
+    Rain
+    Community
+    JunctionAhead
+    PedestrianCrossing
+}
+
+/// The act: the posted duty, the manoeuvre, and the facts a single rule reads
+/// that the six records do not carry.
+@derive(Eq)
+pub struct Act {
+    sign: law.model.Duty,
+    turn: Turn,
+    parking: bool,
+    lane_ok: bool,
+    chains: bool,
+    following_m: u32,
+    v_width: u32,
+    v_length: u32,
+    v_height: u32,
+    v_axle: u32,
+    lane: Lane,
+    faster: bool,
+    sight_clear: bool,
+    room_ok: bool,
+    train_coming: bool,
+    crossing_traffic: bool,
+    yields_to_crossing: bool,
+    left_turn_allowed: bool,
+    hazard: Hazard,
+    bus_stopping: bool,
+    towing: bool,
+    towing_ok: bool,
+    parking_in_line: bool,
+    collision: bool,
+}
+
+@derive(Eq)
+pub struct Scenario {
+    road: Road,
+    load: Payload,
+    gear: Equipment,
+    motion: Motion,
+    yield: Priority,
+    docs: Papers,
+    act: Act,
+}
+
+// ---------------------------------------------------------------------------
+// Rule catalogue
+//
+// `art`/`ay` is the duty; `pen_art`/`pen_ay` is the sanction, or 0 where the
+// statute assigns none. months, days and fine repeat the sanction exactly.
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub struct Rule {
+    id: u32,
+    tier: Tier,
+    months: u32 = 0,
+    days: u32 = 0,
+    fine: u32 = 0,
+    art: u32,
+    ay: u32 = 0,
+    pen_art: u32 = 0,
+    pen_ay: u32 = 0,
+}
+
+pub fn catalogue() -> Vec<Rule> {
+    [
+        // 1-9: position on the road and what the road authority says
+        Rule { id: 1, tier: .General, art: 108, ay: 1 },
+        Rule { id: 2, tier: .General, art: 109, ay: 1 },
+        Rule { id: 3, tier: .General, art: 109, ay: 3 },
+        Rule { id: 4, tier: .General, art: 110, ay: 1 },
+        Rule { id: 5, tier: .General, art: 111 },
+        Rule { id: 6, tier: .Officer, months: 1, fine: 250000, art: 104, ay: 3, pen_art: 282 },
+        Rule { id: 7, tier: .Signal, months: 2, fine: 500000, art: 106, ay: 4, pen_art: 287, pen_ay: 2 },
+        Rule { id: 8, tier: .Sign, months: 2, fine: 500000, art: 106, ay: 4, pen_art: 287, pen_ay: 1 },
+        Rule { id: 9, tier: .Marking, months: 2, fine: 500000, art: 106, ay: 4, pen_art: 287, pen_ay: 1 },
+        // 10-24: what the driver does
+        Rule { id: 10, tier: .General, months: 1, fine: 250000, art: 112, ay: 1, pen_art: 294 },
+        Rule { id: 11, tier: .General, months: 1, fine: 250000, art: 112, ay: 2, pen_art: 295 },
+        Rule { id: 12, tier: .General, months: 1, fine: 250000, art: 106, ay: 8, pen_art: 291, pen_ay: 1 },
+        Rule { id: 13, tier: .General, months: 1, fine: 250000, art: 106, ay: 8, pen_art: 291, pen_ay: 2 },
+        Rule { id: 14, tier: .General, months: 1, fine: 250000, art: 106, ay: 9, pen_art: 292 },
+        Rule { id: 15, tier: .General, months: 1, fine: 250000, art: 106, ay: 6, pen_art: 289 },
+        Rule { id: 16, tier: .General, months: 1, fine: 250000, art: 106, ay: 7, pen_art: 290 },
+        Rule { id: 17, tier: .General, months: 3, fine: 750000, art: 106, ay: 1, pen_art: 283 },
+        Rule { id: 18, tier: .General, months: 2, fine: 500000, art: 106, ay: 2, pen_art: 284 },
+        Rule { id: 19, tier: .General, months: 1, fine: 250000, art: 107, ay: 1, pen_art: 293, pen_ay: 1 },
+        Rule { id: 20, tier: .General, days: 15, fine: 100000, art: 107, ay: 2, pen_art: 293, pen_ay: 2 },
+        Rule { id: 21, tier: .Sign, months: 2, fine: 500000, art: 106, ay: 4, pen_art: 287, pen_ay: 5 },
+        Rule { id: 22, tier: .General, months: 1, fine: 250000, art: 106, ay: 5, pen_art: 288, pen_ay: 2 },
+        Rule { id: 23, tier: .General, months: 2, fine: 500000, art: 106, ay: 5, pen_art: 288, pen_ay: 1 },
+        Rule { id: 24, tier: .General, months: 2, fine: 500000, art: 106, ay: 5, pen_art: 288, pen_ay: 3 },
+        // 25-32: events on the road
+        Rule { id: 25, tier: .Signal, months: 3, fine: 750000, art: 114, pen_art: 296 },
+        Rule { id: 26, tier: .General, months: 12, fine: 3000000, art: 115, pen_art: 297 },
+        Rule { id: 27, tier: .General, months: 2, fine: 500000, art: 121, ay: 1, pen_art: 298 },
+        Rule { id: 28, tier: .General, months: 36, fine: 75000000, art: 231, ay: 1, pen_art: 312 },
+        Rule { id: 29, tier: .General, months: 1, fine: 250000, art: 106, ay: 4, pen_art: 287, pen_ay: 3 },
+        Rule { id: 30, tier: .General, art: 117 },
+        Rule { id: 31, tier: .General, art: 113, ay: 1 },
+        Rule { id: 32, tier: .General, art: 113, ay: 2 },
+        // 33-40: the vehicle's condition
+        Rule { id: 33, tier: .General, months: 2, fine: 500000, art: 68, ay: 1, pen_art: 280 },
+        Rule { id: 34, tier: .General, months: 2, fine: 500000, art: 106, ay: 3, pen_art: 286 },
+        Rule { id: 35, tier: .General, months: 1, fine: 250000, art: 106, ay: 3, pen_art: 285, pen_ay: 1 },
+        Rule { id: 36, tier: .General, months: 2, fine: 500000, art: 106, ay: 3, pen_art: 285, pen_ay: 2 },
+        Rule { id: 37, tier: .General, months: 2, fine: 500000, art: 58, pen_art: 279 },
+        Rule { id: 38, tier: .General, months: 1, fine: 250000, art: 57, ay: 3, pen_art: 278 },
+        Rule { id: 39, tier: .General, months: 12, fine: 24000000, art: 50, ay: 1, pen_art: 277 },
+        Rule { id: 40, tier: .General, days: 15, fine: 100000, art: 122, ay: 1, pen_art: 299 },
+        // 41-50: freight, public service, and priority
+        Rule { id: 41, tier: .General, months: 1, fine: 250000, art: 125, pen_art: 301 },
+        Rule { id: 42, tier: .General, months: 1, fine: 250000, art: 126, pen_art: 302 },
+        Rule { id: 43, tier: .General, months: 1, fine: 250000, art: 137, ay: 4, pen_art: 303 },
+        Rule { id: 44, tier: .General, months: 2, fine: 500000, art: 162, ay: 1, pen_art: 305 },
+        Rule { id: 45, tier: .General, months: 1, fine: 250000, art: 168, ay: 1, pen_art: 306 },
+        Rule { id: 46, tier: .General, months: 2, fine: 500000, art: 169, ay: 1, pen_art: 307 },
+        Rule { id: 47, tier: .General, months: 1, fine: 250000, art: 36, pen_art: 276 },
+        Rule { id: 48, tier: .General, months: 6, fine: 1500000, art: 189, pen_art: 309 },
+        Rule { id: 49, tier: .General, months: 6, fine: 1500000, art: 237, ay: 2, pen_art: 313 },
+        Rule { id: 50, tier: .General, months: 1, fine: 250000, art: 134, pen_art: 287, pen_ay: 4 },
+        // 51-52: the lane within the direction of travel
+        Rule { id: 51, tier: .General, art: 108, ay: 3 },
+        Rule { id: 52, tier: .General, art: 108, ay: 4 },
+        // 53-54: a left turn at a signal, and a crossing already in use
+        Rule { id: 53, tier: .Signal, art: 112, ay: 3 },
+        Rule { id: 54, tier: .Signal, art: 114 },
+        // 55-56: the grounds to slow, and a bus taking passengers
+        Rule { id: 55, tier: .General, art: 116, ay: 2 },
+        Rule { id: 56, tier: .General, art: 119 },
+        // 57-58: the manner of towing, and the manner of parking
+        Rule { id: 57, tier: .General, months: 1, fine: 250000, art: 106, ay: 4, pen_art: 287, pen_ay: 6 },
+        Rule { id: 58, tier: .General, art: 120 },
+        // 59: a collision the driver's negligence caused, Pasal 310 ayat (1)
+        Rule { id: 59, tier: .General, months: 6, fine: 1000000, art: 310, ay: 1, pen_art: 310, pen_ay: 1 },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Predicates over a scenario
+// ---------------------------------------------------------------------------
+
+pub fn cat(a: [u32], move b: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for h in a {
+        out.push(h)
+    }
+    out.append_move(move b)
+    out
+}
+
+/// Pasal 103 and 104 ayat (3): an officer's direction outranks a signal, a sign
+/// and a marking. It settles them only when the driver obeys it; a driver who
+/// disobeys is charged with rule 6 and with what the officer overrode.
+pub fn officer_wins(directs: bool, obeys: bool) -> bool { directs && obeys }
+
+/// The order of Pasal 134, counted from huruf a.
+pub fn priority_rank(u: PriorityUser) -> u32 {
+    match u {
+        .NoPriority => 0
+        .Fire => 1
+        .Ambulance => 2
+        .Rescue => 3
+        .StateLeader => 4
+        .ForeignGuest => 5
+        .Funeral => 6
+        .Convoy => 7
+    }
+}
+
+/// No user outranks a plain road: an absent priority vehicle takes nothing.
+pub fn outranks(a: PriorityUser, b: PriorityUser) -> bool {
+    !(a is .NoPriority) && !(b is .NoPriority) && priority_rank(a) < priority_rank(b)
+}
+
+/// Pasal 121 ayat (2): a motorcycle without a sidecar is not required to set out
+/// a triangle or a hazard lamp, so rule 27 does not reach it.
+pub fn no_triangle_needed(v: Vehicle, sidecar: bool) -> bool { v is .Motorcycle && !sidecar }
+
+/// Pasal 118: a vehicle may stop anywhere except where a sign or a solid line
+/// forbids it, in a place that endangers other users, or on a toll road. Rule 29
+/// reads the answer, not the reasons.
+pub fn stopping_allowed(toll: bool, forbidden: bool, endangers: bool) -> bool {
+    !toll && !forbidden && !endangers
+}
+
+// ---------------------------------------------------------------------------
+// What a posted sign requires
+//
+// A duty is a rule, not a caption: NoStopping fires when the driver stops,
+// NoLeftTurn when the driver turns left, MaxSpeed when the driver exceeds the
+// posted number. A limit of 0 means the sign states the value on the leaf and
+// the model does not carry it.
+// ---------------------------------------------------------------------------
+
+/// Pasal 108 ayat (3): the classes the article names as belonging to the left
+/// lane. A bus is slow too, but the article does not name it.
+pub fn keeps_left(v: Vehicle) -> bool { !(v is .Car | .Bus) }
+
+/// Pasal 108 ayat (4): the right lane serves a pass, a right turn or a U-turn.
+pub fn right_lane_ground(overtaking: bool, t: Turn) -> bool {
+    overtaking || t is .TurnRight || t is .TurnBack
+}
+
+/// Pasal 116 ayat (2) names the grounds; an empty road names none.
+pub fn stated_hazard(h: Hazard) -> bool { !(h is .NoHazard) }
+
+/// Pasal 109 ayat (1): a pass needs a clear sight line and enough room.
+pub fn pass_is_safe(act: Act) -> bool { act.sight_clear && act.room_ok }
+
+@overflow(wrap)
+pub fn over_tonnes(limit: u32, kg: u32) -> bool { limit != 0 && limit * 1000 < kg }
+
+@overflow(wrap)
+pub fn over_metres(limit: u32, mm: u32) -> bool { limit != 0 && limit * 1000 < mm }
+
+/// A bicycle is the one non-motorized vehicle the scenario can carry, and a
+/// public motor vehicle is the bus.
+pub fn subject_bans_tag(v: Vehicle, tag: u32) -> bool {
+    match v {
+        .Motorcycle => tag == 1
+        .Car => tag == 2
+        .Truck => tag == 3
+        .Bus => tag == 4 || tag == 5
+        .Bicycle => tag == 9 || tag == 16
+    }
+}
+
+pub fn subject_bans_one(v: Vehicle, s: law.model.Subject) -> bool {
+    match s {
+        .Any => true
+        _ => subject_bans_tag(
+            v,
+            match s {
+                .Any => 0
+                .Motorcycle => 1
+                .Car => 2
+                .Truck => 3
+                .Bus => 4
+                .Public => 5
+                .Special => 6
+                .Trailer => 7
+                .ThreeWheel => 8
+                .Bicycle => 9
+                .Pedestrian => 10
+                .Cart => 11
+                .Becak => 12
+                .Pedati => 13
+                .Delman => 14
+                .HorseRider => 15
+                .NonMotorized => 16
+            },
+        )
+    }
+}
+
+pub fn subject_banned(v: Vehicle, subjects: [law.model.Subject]) -> bool {
+    for h in subjects {
+        if subject_bans_one(v, h) { return true }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Charges, one group per part of the statute. Ids stay in ascending order
+// across the concatenation.
+// ---------------------------------------------------------------------------
+
+pub fn pick(bs: [bool], move next: u32) -> Vec<u32> {
+    // Turn a run of booleans into the ids that fired, in order.
+    let out: Vec<u32> = []
+    for h in bs {
+        if h { out.push(next) }
+        next += 1
+    }
+    out
+}
+
+pub fn charges_driver(s: Scenario) -> Vec<u32> {
+    let bike = s.load.vehicle is .Motorcycle
+    let car_like = !(s.load.vehicle is .Motorcycle | .Bicycle)
+    pick(
+        [
+            s.motion.turning && !s.motion.indicates_turn,
+            s.motion.changing_lane && !s.motion.indicates_lane,
+            bike && !s.gear.rider_helmet,
+            bike && 0 < s.load.passengers && !s.gear.passenger_helmet,
+            bike && !s.load.sidecar && 1 < s.load.passengers,
+            car_like && s.gear.cabin && !s.gear.seatbelt,
+            car_like && !s.gear.cabin && (!s.gear.seatbelt || !s.gear.rider_helmet),
+            s.gear.phone,
+            s.yield.pedestrian_waiting && !s.yield.yields_to_pedestrian,
+            s.gear.night && !s.gear.lights_on,
+            bike && !s.gear.night && !s.gear.lights_on,
+            law.model.speed_limit(s.road.zone) < s.motion.speed,
+            !s.docs.sim,
+            !s.docs.stnk,
+            car_like && !s.docs.kir,
+        ],
+        10,
+    )
+}
+
+pub fn charges_event(s: Scenario) -> Vec<u32> {
+    pick(
+        [
+            s.road.railway_crossing && (s.road.crossing_closed || s.act.train_coming),
+            s.motion.racing,
+            s.motion.emergency_stop && !s.motion.emergency_sign && !no_triangle_needed(s.load.vehicle, s.load.sidecar),
+            s.motion.leaves_accident,
+            s.motion.stopping && !s.motion.parked_ok,
+            s.motion.slowing && !s.motion.indicates_slow,
+            s.yield.at_junction && !s.road.roundabout && !s.yield.yields_right,
+            s.road.roundabout && !s.yield.yields_right,
+        ],
+        25,
+    )
+}
+
+pub fn charges_vehicle(s: Scenario) -> Vec<u32> {
+    let bike = s.load.vehicle is .Motorcycle
+    let car_like = !(s.load.vehicle is .Motorcycle | .Bicycle)
+    pick(
+        [
+            !s.gear.plate,
+            car_like && !s.gear.roadworthy,
+            bike && !s.gear.technical,
+            car_like && !s.gear.technical,
+            s.gear.interference,
+            car_like && !s.gear.spare_kit,
+            s.motion.modified,
+            s.gear.holds_vehicle,
+        ],
+        33,
+    )
+}
+
+pub fn charges_service(s: Scenario) -> Vec<u32> {
+    let bus = s.load.vehicle is .Bus
+    let truck = s.load.vehicle is .Truck
+    pick(
+        [
+            truck && !s.road.goods_route_ok,
+            bus && s.motion.stopping && !s.motion.parked_ok,
+            truck && s.load.carries_people_in_truck,
+            s.load.special_goods && !s.load.special_goods_ok,
+            truck && !s.docs.manifest,
+            s.load.overloaded,
+            bus && !s.docs.stops_at_terminal,
+            bus && !s.docs.passenger_insurance,
+            bus && !s.docs.crew_insurance,
+            !(s.road.priority_user is .NoPriority) && !s.yield.yields_to_emergency,
+        ],
+        41,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 51-52: which lane within the direction of travel, Pasal 108 ayat (3) and (4).
+// A right turn, a U-turn and a pass are the grounds the article allows; the
+// lane is charged only when none of them is why the vehicle is there.
+// ---------------------------------------------------------------------------
+
+pub fn charges_position(s: Scenario) -> Vec<u32> {
+    let right = s.act.lane is .LaneRight
+    let free = !right_lane_ground(s.motion.overtaking, s.act.turn)
+    pick(
+        [
+            right && keeps_left(s.load.vehicle) && free,
+            right && !s.act.faster && free,
+            s.road.signal_red && s.act.turn is .TurnLeft && !s.act.left_turn_allowed,
+            s.road.railway_crossing && s.act.crossing_traffic && !s.act.yields_to_crossing,
+            stated_hazard(s.act.hazard) && !s.motion.slowing,
+            s.act.bus_stopping && !s.motion.stopping,
+            s.act.towing && !s.act.towing_ok,
+            s.act.parking && !s.act.parking_in_line,
+            s.act.collision,
+        ],
+        51,
+    )
+}
+
+@overflow(wrap)
+pub fn charges(s: Scenario) -> Vec<u32> {
+    let settled = officer_wins(s.road.police_directs, s.road.obeys_officer)
+    cat(
+        pick(
+            [
+                s.road.side is .Right && !s.motion.overtaking && !settled,
+                s.motion.overtaking && (s.motion.overtake_side is .Left || !pass_is_safe(s.act)),
+                s.motion.overtaking && s.motion.front_signals_right,
+                s.yield.oncoming && !s.yield.oncoming_room,
+                s.yield.grade is .Downhill && !s.yield.yields_to_uphill,
+                s.road.police_directs && !s.road.obeys_officer,
+                s.road.signal_red && !settled,
+                (s.road.sign_forbids
+                        || (match s.act.sign {
+                            .NoDuty => false
+                            .Stop => !s.motion.stopping
+                            .GiveWay => !s.yield.yields_right
+                            .NoEntry(subjects) => subject_banned(s.load.vehicle, subjects)
+                            .NoStopping => {
+                                (s.motion.stopping || s.act.parking) && !s.motion.emergency_stop
+                            }
+                            .NoParking => s.act.parking
+                            .NoLeftTurn => s.act.turn is .TurnLeft
+                            .NoRightTurn => s.act.turn is .TurnRight
+                            .NoUTurn => s.act.turn is .TurnBack
+                            .NoUTurnOrRight => s.act.turn is .TurnBack || s.act.turn is .TurnRight
+                            .NoOvertaking => s.motion.overtaking
+                            .NoCloseFollowing(metres) => metres != 0 && s.act.following_m < metres
+                            .MaxSpeed(limit8) => limit8 != 0 && limit8 < s.motion.speed
+                            .MinSpeed(limit8) => s.motion.speed < limit8
+                            .KeepLeft => s.road.side is .Right
+                            .KeepRight => s.road.side is .Left
+                            .TurnLeft => !(s.act.turn is .TurnLeft)
+                            .TurnRight => !(s.act.turn is .TurnRight)
+                            .GoStraight => !(s.act.turn is .NoTurn)
+                            .ChoosePath => s.act.turn is .TurnBack
+                            .Roundabout => !s.yield.yields_right
+                            .UseLane(subject) => {
+                                subject_bans_one(s.load.vehicle, subject) && !s.act.lane_ok
+                            }
+                            .UseChains => !s.act.chains
+                            .WeightLimit(limit8) => over_tonnes(limit8, s.load.weight)
+                            .AxleLimit(limit8) => over_tonnes(limit8, s.act.v_axle)
+                            .LengthLimit(limit8) => over_metres(limit8, s.act.v_length)
+                            .HeightLimit(limit8) => over_metres(limit8, s.act.v_height)
+                            .WidthLimit(limit8) => over_metres(limit8, s.act.v_width)
+                            .DimensionLimit { width, length, height, axle } => {
+                                width < s.act.v_width
+                                    || length < s.act.v_length
+                                    || height < s.act.v_height
+                                    || axle * 1000 < s.act.v_axle
+                            }
+                            .EndOfRestriction => false
+                        }))
+                    && !settled,
+                s.road.marking_forbids && !settled,
+            ],
+            1,
+        ),
+        cat(
+            charges_driver(s),
+            cat(
+                charges_event(s),
+                cat(charges_vehicle(s), cat(charges_service(s), charges_position(s))),
+            ),
+        ),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Helpers the laws use
+// ---------------------------------------------------------------------------
+
+pub fn contains(id: u32, ids: [u32]) -> bool {
+    for h in ids {
+        if h == id { return true }
+    }
+    false
+}
+
+pub fn ids_equal(a: [u32], b: [u32]) -> bool { std.slice.eq(a, b) }
+
+pub fn ascending_from(ids: [u32], move prev: u32) -> bool {
+    for h in ids {
+        if prev >= h { return false }
+        prev = h
+    }
+    true
+}
+
+pub fn ascending(ids: [u32]) -> bool {
+    if ids.is_empty() {
+        true
+    } else {
+        let h = ids[0]
+        ascending_from(ids[1..], h)
+    }
+}
+
+pub fn Rule.exists(id: u32, rules: [Rule]) -> bool {
+    for h in rules {
+        if h.id == id { return true }
+    }
+    false
+}
+
+@derive(Eq)
+pub struct Sample { name: str, want: Vec<u32>, got: Vec<u32> }
+
+pub fn Sample.passes(cs: [Sample]) -> bool {
+    for h in cs {
+        if !ids_equal(h.want, h.got) { return false }
+    }
+    true
+}
+
+pub fn Sample.sorted(cs: [Sample]) -> bool {
+    for h in cs {
+        if !(ascending(h.want) && ascending(h.got)) { return false }
+    }
+    true
+}
+
+pub fn Sample.ids(cs: [Sample]) -> Vec<u32> {
+    if cs.is_empty() {
+        []
+    } else {
+        cat(cs[0].want, cat(cs[0].got, Sample.ids(cs[1..])))
+    }
+}
+
+pub fn all_catalogued(ids: [u32]) -> bool {
+    for h in ids {
+        if !Rule.exists(h, catalogue()) { return false }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios
+// ---------------------------------------------------------------------------
+
+/// The clean road, in the zone the vehicle is in. The zone is the only thing that
+/// sets the ceiling, so the verdict reads the number the road reads.
+pub fn road_in(zone: law.model.Zone) -> Road {
+    Road {
+        zone,
+        side: .Left,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn clean_road() -> Road { road_in(.Urban) }
+
+pub fn clean_load() -> Payload {
+    Payload {
+        vehicle: .Car,
+        weight: 1500,
+        cc: 0,
+        passengers: 0,
+        sidecar: false,
+        overloaded: false,
+        carries_people_in_truck: false,
+        special_goods: false,
+        special_goods_ok: true,
+    }
+}
+
+pub fn clean_gear() -> Equipment {
+    Equipment {
+        rider_helmet: true,
+        passenger_helmet: true,
+        seatbelt: true,
+        cabin: true,
+        night: false,
+        lights_on: true,
+        phone: false,
+        technical: true,
+        roadworthy: true,
+        spare_kit: true,
+        plate: true,
+        interference: false,
+        holds_vehicle: false,
+    }
+}
+
+pub fn clean_move() -> Motion {
+    Motion {
+        speed: 40,
+        overtaking: false,
+        overtake_side: .Right,
+        front_signals_right: false,
+        turning: false,
+        indicates_turn: true,
+        changing_lane: false,
+        indicates_lane: true,
+        racing: false,
+        slowing: false,
+        indicates_slow: true,
+        stopping: false,
+        parked_ok: true,
+        emergency_stop: false,
+        emergency_sign: false,
+        leaves_accident: false,
+        modified: false,
+    }
+}
+
+pub fn clean_yield() -> Priority {
+    Priority {
+        oncoming: false,
+        oncoming_room: true,
+        grade: .Flat,
+        yields_to_uphill: true,
+        pedestrian_waiting: false,
+        yields_to_pedestrian: true,
+        yields_to_emergency: true,
+        at_junction: false,
+        yields_right: true,
+    }
+}
+
+pub fn clean_docs() -> Papers {
+    Papers {
+        sim: true,
+        sim_fits: true,
+        stnk: true,
+        kir: true,
+        stops_at_terminal: true,
+        manifest: true,
+        passenger_insurance: true,
+        crew_insurance: true,
+    }
+}
+
+/// No posted sign, no turn, a car-sized vehicle, and every lane and chain duty
+/// satisfied. A sign scenario changes the one field its rule reads.
+pub fn clean_act() -> Act {
+    Act {
+        sign: .NoDuty,
+        turn: .NoTurn,
+        parking: false,
+        lane_ok: true,
+        chains: true,
+        following_m: 100,
+        v_width: 1800,
+        v_length: 4500,
+        v_height: 1500,
+        v_axle: 1500,
+        lane: .LaneLeft,
+        faster: false,
+        sight_clear: true,
+        room_ok: true,
+        train_coming: false,
+        crossing_traffic: false,
+        yields_to_crossing: false,
+        left_turn_allowed: true,
+        hazard: .NoHazard,
+        bus_stopping: false,
+        towing: false,
+        towing_ok: true,
+        parking_in_line: true,
+        collision: false,
+    }
+}
+
+pub fn bike(passengers: u32, rider_helmet: bool, pillion_helmet: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { vehicle: .Motorcycle, weight: 200, cc: 150, passengers, ..clean_load() },
+        gear: Equipment {
+            rider_helmet,
+            passenger_helmet: pillion_helmet,
+            cabin: false,
+            ..clean_gear()
+        },
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn bike_night_downhill() -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { vehicle: .Motorcycle, weight: 200, cc: 150, ..clean_load() },
+        gear: Equipment { cabin: false, night: true, lights_on: false, ..clean_gear() },
+        motion: clean_move(),
+        yield: Priority {
+            grade: .Downhill,
+            yields_to_uphill: false,
+            pedestrian_waiting: true,
+            yields_to_pedestrian: false,
+            ..clean_yield()
+        },
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn car_overtake_left() -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: Motion {
+            speed: 50,
+            overtaking: true,
+            overtake_side: .Left,
+            front_signals_right: true,
+            ..clean_move()
+        },
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn car_turning_no_docs() -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: Motion { speed: 30, turning: true, indicates_turn: false, ..clean_move() },
+        yield: clean_yield(),
+        docs: Papers { sim: false, stnk: false, ..clean_docs() },
+        act: clean_act(),
+    }
+}
+
+pub fn bike_passengers(p: u32) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { vehicle: .Motorcycle, weight: 200, cc: 150, passengers: p, ..clean_load() },
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn bus_uninsured() -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { vehicle: .Bus, weight: 9000, passengers: 12, ..clean_load() },
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: Papers { passenger_insurance: false, crew_insurance: false, ..clean_docs() },
+        act: clean_act(),
+    }
+}
+
+pub fn truck_carrying_people() -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload {
+            vehicle: .Truck,
+            weight: 8000,
+            passengers: 3,
+            carries_people_in_truck: true,
+            ..clean_load()
+        },
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn passenger_counts_ok() -> bool {
+    !contains(14, charges(bike_passengers(0)))
+        && !contains(14, charges(bike_passengers(1)))
+        && contains(14, charges(bike_passengers(2)))
+        && contains(14, charges(bike_passengers(3)))
+}
+
+// ---------------------------------------------------------------------------
+// The golden corpus
+// ---------------------------------------------------------------------------
+
+pub fn corpus() -> Vec<Sample> {
+    [
+        Sample {
+            name: "clean car",
+            want: [],
+            got: charges(Scenario {
+                road: clean_road(),
+                load: clean_load(),
+                gear: clean_gear(),
+                motion: clean_move(),
+                yield: clean_yield(),
+                docs: clean_docs(),
+                act: clean_act(),
+            }),
+        },
+        Sample { name: "bike, no rider helmet", want: [12], got: charges(bike(0, false, true)) },
+        Sample { name: "bike, two passengers, no passenger helmet", want: [13, 14], got: charges(bike(2, true, false)) },
+        Sample {
+            name: "car, red light, phone, no seatbelt",
+            want: [7, 15, 17],
+            got: charges(Scenario {
+                road: Road {
+                    zone: .Urban,
+                    side: .Left,
+                    police_directs: false,
+                    obeys_officer: true,
+                    signal_red: true,
+                    sign_forbids: false,
+                    marking_forbids: false,
+                    railway_crossing: false,
+                    crossing_closed: false,
+                    roundabout: false,
+                    priority_user: .NoPriority,
+                    goods_route_ok: true,
+                },
+                load: clean_load(),
+                gear: Equipment { seatbelt: false, phone: true, ..clean_gear() },
+                motion: clean_move(),
+                yield: clean_yield(),
+                docs: clean_docs(),
+                act: clean_act(),
+            }),
+        },
+        Sample {
+            name: "car, 45 in a 30 zone",
+            want: [21],
+            got: charges(Scenario {
+                road: Road {
+                    zone: .Residential,
+                    side: .Left,
+                    police_directs: false,
+                    obeys_officer: true,
+                    signal_red: false,
+                    sign_forbids: false,
+                    marking_forbids: false,
+                    railway_crossing: false,
+                    crossing_closed: false,
+                    roundabout: false,
+                    priority_user: .NoPriority,
+                    goods_route_ok: true,
+                },
+                load: clean_load(),
+                gear: clean_gear(),
+                motion: Motion { speed: 45, ..clean_move() },
+                yield: clean_yield(),
+                docs: clean_docs(),
+                act: clean_act(),
+            }),
+        },
+        Sample { name: "bike at night, lights off, downhill, pedestrian", want: [5, 18, 19], got: charges(bike_night_downhill()) },
+        Sample {
+            name: "car, right lane, not overtaking",
+            want: [1],
+            got: charges(Scenario {
+                road: Road {
+                    zone: .Urban,
+                    side: .Right,
+                    police_directs: false,
+                    obeys_officer: true,
+                    signal_red: false,
+                    sign_forbids: false,
+                    marking_forbids: false,
+                    railway_crossing: false,
+                    crossing_closed: false,
+                    roundabout: false,
+                    priority_user: .NoPriority,
+                    goods_route_ok: true,
+                },
+                load: clean_load(),
+                gear: clean_gear(),
+                motion: clean_move(),
+                yield: clean_yield(),
+                docs: clean_docs(),
+                act: clean_act(),
+            }),
+        },
+        Sample { name: "car, overtaking on the left of a right-signalling car", want: [2, 3], got: charges(car_overtake_left()) },
+        Sample { name: "car, turning without signal, no SIM, no STNK", want: [10, 22, 23], got: charges(car_turning_no_docs()) },
+        Sample {
+            name: "truck, overloaded",
+            want: [46],
+            got: charges(Scenario {
+                road: clean_road(),
+                load: Payload { vehicle: .Truck, weight: 8000, overloaded: true, ..clean_load() },
+                gear: clean_gear(),
+                motion: clean_move(),
+                yield: clean_yield(),
+                docs: clean_docs(),
+                act: clean_act(),
+            }),
+        },
+        Sample { name: "bus, no passenger or crew insurance", want: [48, 49], got: charges(bus_uninsured()) },
+        Sample { name: "truck carrying people", want: [43], got: charges(truck_carrying_people()) },
+    ]
+}
+
+pub fn corpus_passes() -> bool { Sample.passes(corpus()) }
+
+pub fn corpus_catalogued() -> bool { all_catalogued(Sample.ids(corpus())) }
+
+pub fn corpus_sorted() -> bool { Sample.sorted(corpus()) }
+
+// ---------------------------------------------------------------------------
+// Penalty lookup
+// ---------------------------------------------------------------------------
+
+pub fn pick_u32(hit: bool, a: u32, b: u32) -> u32 { if hit { a } else { b } }
+
+pub fn months_go(rs: [Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        acc = pick_u32(h.id == id, h.months, acc)
+    }
+    acc
+}
+
+pub fn days_go(rs: [Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        acc = pick_u32(h.id == id, h.days, acc)
+    }
+    acc
+}
+
+pub fn fine_go(rs: [Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        acc = pick_u32(h.id == id, h.fine, acc)
+    }
+    acc
+}
+
+pub fn months_of(id: u32) -> u32 { months_go(catalogue(), id, 0) }
+
+pub fn days_of(id: u32) -> u32 { days_go(catalogue(), id, 0) }
+
+pub fn fine_of(id: u32) -> u32 { fine_go(catalogue(), id, 0) }
+
+/// Every rule carries the next id, so the catalogue has no gap and no duplicate.
+@overflow(wrap)
+pub fn ids_run(rs: [Rule], move next: u32) -> bool {
+    for h in rs {
+        if h.id != next { return false }
+        next += 1
+    }
+    true
+}
+
+pub fn ids_contiguous() -> bool { ids_run(catalogue(), 1) }
+
+// ---------------------------------------------------------------------------
+// Builders: one knob per law, so a law can say what changes when it changes.
+// ---------------------------------------------------------------------------
+
+pub fn with_road(r: Road) -> Scenario {
+    Scenario {
+        road: r,
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_load(l: Payload) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: l,
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_gear(g: Equipment) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: g,
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_move(m: Motion) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: m,
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_priority(p: Priority) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: p,
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_docs(d: Papers) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: d,
+        act: clean_act(),
+    }
+}
+
+/// Road knobs
+pub fn road_side(s: Side) -> Road {
+    Road {
+        zone: .Urban,
+        side: s,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_officer(directs: bool, obeys: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: directs,
+        obeys_officer: obeys,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_signal(red: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: red,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_sign(blocks: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: false,
+        sign_forbids: blocks,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_marking(blocks: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: blocks,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_railway(closed: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: false,
+        obeys_officer: true,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: true,
+        crossing_closed: closed,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+/// An officer directing traffic, and the one instruction the direction replaces.
+pub fn road_officer_signal(obeys: bool, red: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: true,
+        obeys_officer: obeys,
+        signal_red: red,
+        sign_forbids: false,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_officer_sign(obeys: bool, blocks: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: true,
+        obeys_officer: obeys,
+        signal_red: false,
+        sign_forbids: blocks,
+        marking_forbids: false,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn road_officer_marking(obeys: bool, blocks: bool) -> Road {
+    Road {
+        zone: .Urban,
+        side: .Left,
+        police_directs: true,
+        obeys_officer: obeys,
+        signal_red: false,
+        sign_forbids: false,
+        marking_forbids: blocks,
+        railway_crossing: false,
+        crossing_closed: false,
+        roundabout: false,
+        priority_user: .NoPriority,
+        goods_route_ok: true,
+    }
+}
+
+pub fn load_vehicle(v: Vehicle) -> Payload { Payload { vehicle: v, ..clean_load() } }
+
+pub fn load_motorcycle(passengers: u32) -> Payload {
+    Payload { vehicle: .Motorcycle, weight: 200, cc: 150, passengers, ..clean_load() }
+}
+
+pub fn load_truck(overloaded: bool, people: bool, manifest: bool) -> Payload {
+    Payload {
+        vehicle: .Truck,
+        weight: 8000,
+        overloaded,
+        carries_people_in_truck: people,
+        ..clean_load()
+    }
+}
+
+pub fn load_special_goods(ok: bool) -> Payload {
+    Payload {
+        vehicle: .Truck,
+        weight: 8000,
+        special_goods: true,
+        special_goods_ok: ok,
+        ..clean_load()
+    }
+}
+
+/// Equipment knobs
+pub fn gear_helmet(rider: bool, pillion: bool) -> Equipment {
+    Equipment { rider_helmet: rider, passenger_helmet: pillion, cabin: false, ..clean_gear() }
+}
+
+pub fn gear_seatbelt(belted: bool, cabin: bool) -> Equipment {
+    Equipment { seatbelt: belted, cabin, ..clean_gear() }
+}
+
+/// Pasal 106 ayat (7): an open four-wheeler asks for a seatbelt and a helmet.
+pub fn gear_open_helmet(helmet: bool) -> Equipment {
+    Equipment { rider_helmet: helmet, cabin: false, ..clean_gear() }
+}
+
+pub fn gear_phone(on: bool) -> Equipment { Equipment { phone: on, ..clean_gear() } }
+
+pub fn gear_lights(night: bool, on: bool) -> Equipment {
+    Equipment { night, lights_on: on, ..clean_gear() }
+}
+
+pub fn gear_technical(technical: bool) -> Equipment { Equipment { technical, ..clean_gear() } }
+
+pub fn gear_roadworthy(ok: bool) -> Equipment { Equipment { roadworthy: ok, ..clean_gear() } }
+
+pub fn gear_spare(ok: bool) -> Equipment { Equipment { spare_kit: ok, ..clean_gear() } }
+
+pub fn gear_plate(ok: bool) -> Equipment { Equipment { plate: ok, ..clean_gear() } }
+
+pub fn gear_interference(bad: bool) -> Equipment { Equipment { interference: bad, ..clean_gear() } }
+
+pub fn move_overtake(on: bool, side: Side, signals_right: bool) -> Motion {
+    Motion {
+        overtaking: on,
+        overtake_side: side,
+        front_signals_right: signals_right,
+        ..clean_move()
+    }
+}
+
+pub fn move_turn(on: bool, signals: bool) -> Motion {
+    Motion { turning: on, indicates_turn: signals, ..clean_move() }
+}
+
+pub fn move_lane_change(on: bool, signals: bool) -> Motion {
+    Motion { changing_lane: on, indicates_lane: signals, ..clean_move() }
+}
+
+pub fn move_speed(v: u32) -> Motion { Motion { speed: v, ..clean_move() } }
+
+pub fn move_racing(on: bool) -> Motion { Motion { racing: on, ..clean_move() } }
+
+pub fn move_slowing(on: bool, signals: bool) -> Motion {
+    Motion { slowing: on, indicates_slow: signals, ..clean_move() }
+}
+
+pub fn move_stopping(on: bool, ok: bool) -> Motion {
+    Motion { stopping: on, parked_ok: ok, ..clean_move() }
+}
+
+/// A car stopped, and the three grounds of Pasal 118 that make stopping unlawful.
+pub fn zone_for(toll: bool) -> law.model.Zone { if toll { .Motorway } else { .Urban } }
+
+pub fn car_stopping(toll: bool, forbidden: bool, endangers: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: zone_for(toll),
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_stopping(true, stopping_allowed(toll, forbidden, endangers)),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn move_stop_emergency(on: bool, sign: bool) -> Motion {
+    Motion { emergency_stop: on, emergency_sign: sign, ..clean_move() }
+}
+
+/// A motorcycle broken down, with or without a sidecar, and with or without the
+/// hazard sign Pasal 121 ayat (1) asks for.
+pub fn bike_stop_emergency(sidecar: bool, sign: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { vehicle: .Motorcycle, weight: 200, cc: 150, sidecar, ..clean_load() },
+        gear: clean_gear(),
+        motion: move_stop_emergency(true, sign),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn move_accident(leaves: bool) -> Motion { Motion { leaves_accident: leaves, ..clean_move() } }
+
+pub fn move_modified(on: bool) -> Motion { Motion { modified: on, ..clean_move() } }
+
+/// Priority knobs
+pub fn pri_oncoming(comes: bool, room: bool) -> Priority {
+    Priority { oncoming: comes, oncoming_room: room, ..clean_yield() }
+}
+
+pub fn pri_downhill(yields: bool) -> Priority {
+    Priority { grade: .Downhill, yields_to_uphill: yields, ..clean_yield() }
+}
+
+pub fn pri_pedestrian(waiting: bool, yields: bool) -> Priority {
+    Priority { pedestrian_waiting: waiting, yields_to_pedestrian: yields, ..clean_yield() }
+}
+
+pub fn pri_junction(at: bool, yields: bool) -> Priority {
+    Priority { at_junction: at, yields_right: yields, ..clean_yield() }
+}
+
+/// A junction is both a road shape and a priority question, so this builder sets
+/// the roundabout flag on the road and the give-way flag on the priority.
+pub fn with_junction(at: bool, round: bool, yields: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: round,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: pri_junction(at, yields),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+/// A priority user arrives on the road; the driver answers with a yield.
+pub fn with_priority_user(user: PriorityUser, yields: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: user,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: Priority { yields_to_emergency: yields, ..clean_yield() },
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+/// Papers knobs
+pub fn docs_sim(ok: bool) -> Papers { Papers { sim: ok, ..clean_docs() } }
+
+pub fn docs_stnk(ok: bool) -> Papers { Papers { stnk: ok, ..clean_docs() } }
+
+pub fn docs_kir(ok: bool) -> Papers { Papers { kir: ok, ..clean_docs() } }
+
+pub fn with_bike(passengers: u32, rider: bool, pillion: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_motorcycle(passengers),
+        gear: gear_helmet(rider, pillion),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_bike_technical(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_motorcycle(0),
+        gear: Equipment { cabin: false, technical: ok, ..clean_gear() },
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_bicycle(holds: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(.Bicycle),
+        gear: Equipment { cabin: false, holds_vehicle: holds, ..clean_gear() },
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_truck_route(ok: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: ok,
+        },
+        load: load_vehicle(.Truck),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_truck_manifest(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(.Truck),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: Papers { manifest: ok, ..clean_docs() },
+        act: clean_act(),
+    }
+}
+
+pub fn with_bus_stop(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(.Bus),
+        gear: clean_gear(),
+        motion: move_stopping(true, ok),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+pub fn with_bus_terminal(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(.Bus),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: Papers { stops_at_terminal: ok, ..clean_docs() },
+        act: clean_act(),
+    }
+}
+
+pub fn with_bus_insurance(passengers: bool, crew: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(.Bus),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: Papers { passenger_insurance: passengers, crew_insurance: crew, ..clean_docs() },
+        act: clean_act(),
+    }
+}
+
+pub fn with_bike_lights(on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_motorcycle(0),
+        gear: Equipment { cabin: false, lights_on: on, ..clean_gear() },
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: clean_act(),
+    }
+}
+
+/// Sign knobs. Each builder posts one duty and leaves every other action lawful,
+/// so the verdict isolates the rule the sign states.
+pub fn act_sign(move d: law.model.Duty) -> Act { Act { sign: d, ..clean_act() } }
+
+pub fn act_lane(move d: law.model.Duty, ok: bool) -> Act {
+    Act { sign: d, lane_ok: ok, ..clean_act() }
+}
+
+/// Where the vehicle sits in its direction of travel, why, and what it is about
+/// to do. Pasal 108 ayat (3) and (4) read the three together.
+pub fn act_pass(sight: bool, room: bool) -> Act {
+    Act { sight_clear: sight, room_ok: room, ..clean_act() }
+}
+
+pub fn act_crossing(train: bool, traffic: bool, yields: bool) -> Act {
+    Act {
+        train_coming: train,
+        crossing_traffic: traffic,
+        yields_to_crossing: yields,
+        ..clean_act()
+    }
+}
+
+/// A clean act in a named lane, which is all the drive needs to state.
+pub fn act_in_lane(lane: Lane, faster: bool, collision: bool) -> Act {
+    Act { lane, faster, collision, ..clean_act() }
+}
+
+/// A pass on the right, with or without a clear sight line and with or without
+/// room, so each half of Pasal 109 ayat (1) can be charged on its own.
+pub fn overtake_with(sight: bool, room: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_overtake(true, .Right, false),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_pass(sight, room),
+    }
+}
+
+/// A vehicle towing another, and whether the manner meets the procedure.
+pub fn towing_with(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { towing: true, towing_ok: ok, ..clean_act() },
+    }
+}
+
+/// A car parked in the road, in line with the traffic or not.
+pub fn parked_in_line(ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { parking: true, parking_in_line: ok, ..clean_act() },
+    }
+}
+
+/// One hazard from Pasal 116 ayat (2), and whether the driver is slowing for it.
+pub fn hazard_ahead(h: Hazard, slowing: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_slowing(slowing, true),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { hazard: h, ..clean_act() },
+    }
+}
+
+/// A public vehicle stopped to take passengers, and the driver behind it.
+pub fn bus_stopped(bus: bool, stopping: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_stopping(stopping, true),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { bus_stopping: bus, ..clean_act() },
+    }
+}
+
+/// A left turn at a red signal, with or without a sign or an arrow that allows it.
+/// The signal itself is charged as rule 7; Pasal 112 ayat (3) charges the turn.
+pub fn red_left_turn(allowed: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: true,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: false,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { turn: .TurnLeft, left_turn_allowed: allowed, ..clean_act() },
+    }
+}
+
+/// A level crossing: closed or not, with or without a train, and the vehicle that
+/// is already on it.
+pub fn crossing_with(closed: bool, train: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: true,
+            crossing_closed: closed,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_crossing(train, false, true),
+    }
+}
+
+pub fn crossing_in_use(traffic: bool, yields: bool) -> Scenario {
+    Scenario {
+        road: Road {
+            zone: .Urban,
+            side: .Left,
+            police_directs: false,
+            obeys_officer: true,
+            signal_red: false,
+            sign_forbids: false,
+            marking_forbids: false,
+            railway_crossing: true,
+            crossing_closed: false,
+            roundabout: false,
+            priority_user: .NoPriority,
+            goods_route_ok: true,
+        },
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_crossing(false, traffic, yields),
+    }
+}
+
+/// A collision the driver caused, which Pasal 310 ayat (1) punishes when the
+/// damage is to a vehicle or to property.
+pub fn collision_after(hit: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_in_lane(.LaneLeft, false, hit),
+    }
+}
+
+/// One vehicle in one lane, at a speed above or below the traffic beside it, and
+/// about to turn as stated.
+pub fn in_lane(load: Payload, lane: Lane, faster: bool, t: Turn) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load,
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { turn: t, lane, faster, ..clean_act() },
+    }
+}
+
+pub fn sign_stopping(move d: law.model.Duty, on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_stopping(on, true),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_stopping_emergency(move d: law.model.Duty, on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: Motion { stopping: on, emergency_stop: true, emergency_sign: true, ..clean_move() },
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_parking(move d: law.model.Duty, on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { sign: d, parking: on, ..clean_act() },
+    }
+}
+
+pub fn sign_turn(move d: law.model.Duty, t: Turn) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { sign: d, turn: t, ..clean_act() },
+    }
+}
+
+pub fn sign_speed(move d: law.model.Duty, v: u32) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_speed(v),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_side(move d: law.model.Duty, s: Side) -> Scenario {
+    Scenario {
+        road: road_side(s),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_vehicle(move d: law.model.Duty, v: Vehicle) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(v),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_chains(move d: law.model.Duty, on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { sign: d, chains: on, ..clean_act() },
+    }
+}
+
+pub fn sign_following(move d: law.model.Duty, metres: u32) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act { sign: d, following_m: metres, ..clean_act() },
+    }
+}
+
+pub fn sign_size(
+    move d: law.model.Duty,
+    width: u32,
+    length: u32,
+    height: u32,
+    axle: u32,
+) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: Act {
+            sign: d,
+            v_width: width,
+            v_length: length,
+            v_height: height,
+            v_axle: axle,
+            ..clean_act()
+        },
+    }
+}
+
+pub fn sign_overtaking(move d: law.model.Duty, on: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: move_overtake(on, .Right, false),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_priority(move d: law.model.Duty, yields: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: clean_load(),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: pri_junction(false, yields),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_weight(move d: law.model.Duty, weight: u32) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: Payload { weight, ..clean_load() },
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_sign(move d),
+    }
+}
+
+pub fn sign_lane_vehicle(move d: law.model.Duty, v: Vehicle, ok: bool) -> Scenario {
+    Scenario {
+        road: clean_road(),
+        load: load_vehicle(v),
+        gear: clean_gear(),
+        motion: clean_move(),
+        yield: clean_yield(),
+        docs: clean_docs(),
+        act: act_lane(move d, ok),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Precedence and completeness
+// ---------------------------------------------------------------------------
+
+pub fn tier_go(rs: [Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        acc = pick_u32(
+            h.id == id,
+            match h.tier {
+                .Officer => 0
+                .Signal => 1
+                .Sign => 2
+                .Marking => 3
+                .General => 4
+            },
+            acc,
+        )
+    }
+    acc
+}
+
+pub fn tier_of(id: u32) -> u32 { tier_go(catalogue(), id, 99) }
+
+// ---------------------------------------------------------------------------
+// Licence points, Perpol 5/2021 Pasal 35 and 36
+//
+// A violation or a crash puts points on the driver's licence, by the penal
+// article of UU 22/2009 it falls under. Pasal 35 ayat (2) names its 5-point
+// cases as a penal article read with (jo) a duty article, so those match on
+// both; ayat (3) and (4) name penal articles alone. Pasal 36 grades crashes.
+// The most specific list wins: a crash first, then the jo pairs. A rule with
+// no penal article gets no points. Pasal 35 ayat (2) reads 287 ayat (1) jo
+// 106 ayat (4) twice, for huruf b and huruf c; the catalogue does not keep the
+// huruf, so a sign and a marking both get the pair's 5 points.
+// ---------------------------------------------------------------------------
+
+pub fn is_in(x: u32, lo: u32, hi: u32) -> bool { x >= lo && hi >= x }
+
+pub fn pen_is(pen: u32, pen_ay: u32, want: u32, want_ay: u32) -> bool {
+    pen == want && pen_ay == want_ay
+}
+
+pub fn jo(pen: u32, art: u32, ay: u32, want: u32, want_art: u32, want_ay: u32) -> bool {
+    pen == want && art == want_art && ay == want_ay
+}
+
+/// Pasal 36 ayat (2): 310 (3), (4) and 311 (4), (5).
+pub fn crash_twelve(pen: u32, pen_ay: u32) -> bool {
+    pen == 310 && is_in(pen_ay, 3, 4) || pen == 311 && is_in(pen_ay, 4, 5)
+}
+
+/// Pasal 36 ayat (3): 275 (2), 311 (2), (3) and 312.
+pub fn crash_ten(pen: u32, pen_ay: u32) -> bool {
+    pen_is(pen, pen_ay, 275, 2) || pen == 311 && is_in(pen_ay, 2, 3) || pen == 312
+}
+
+/// Pasal 36 ayat (4): 310 (1), (2) and 311 (1).
+pub fn crash_five(pen: u32, pen_ay: u32) -> bool {
+    pen == 310 && is_in(pen_ay, 1, 2) || pen_is(pen, pen_ay, 311, 1)
+}
+
+/// Pasal 35 ayat (2): the jo pairs.
+pub fn jo_five(art: u32, ay: u32, pen: u32, pen_ay: u32) -> bool {
+    jo(pen, art, ay, 281, 77, 1)
+        || jo(pen, art, ay, 283, 106, 1)
+        || pen_ay == 2 && jo(pen, art, ay, 285, 106, 3)
+        || jo(pen, art, ay, 286, 106, 3)
+        || is_in(pen_ay, 1, 3) && jo(pen, art, ay, 287, 106, 4)
+        || pen_ay == 5 && jo(pen, art, ay, 287, 106, 4)
+        || pen_is(pen, pen_ay, 287, 5) && art == 115
+        || pen == 296 && art == 114
+        || pen == 297 && art == 115
+}
+
+/// Pasal 35 ayat (3).
+pub fn pen_three(pen: u32, pen_ay: u32) -> bool {
+    is_in(pen, 279, 280)
+        || pen == 284
+        || pen_is(pen, pen_ay, 285, 2)
+        || pen == 286
+        || pen == 287 && (is_in(pen_ay, 1, 2) || pen_ay == 5)
+        || pen == 288 && (pen_ay == 1 || pen_ay == 3)
+        || pen == 298
+        || pen == 305
+        || is_in(pen, 307, 308)
+}
+
+/// Pasal 35 ayat (4).
+pub fn pen_one(pen: u32, pen_ay: u32) -> bool {
+    pen_is(pen, pen_ay, 275, 1)
+        || pen == 276
+        || pen == 278
+        || pen == 282
+        || pen_is(pen, pen_ay, 285, 1)
+        || pen == 287 && (is_in(pen_ay, 3, 4) || pen_ay == 6)
+        || pen_is(pen, pen_ay, 288, 2)
+        || is_in(pen, 289, 295)
+        || is_in(pen, 300, 304)
+        || pen == 306
+}
+
+pub fn points_go(rs: [Rule], id: u32, move acc: u32) -> u32 {
+    for h in rs {
+        acc = pick_u32(
+            h.id == id,
+            if crash_twelve(h.pen_art, h.pen_ay) {
+                12
+            } else if crash_ten(h.pen_art, h.pen_ay) {
+                10
+            } else if crash_five(h.pen_art, h.pen_ay) {
+                5
+            } else if jo_five(h.art, h.ay, h.pen_art, h.pen_ay) {
+                5
+            } else if pen_three(h.pen_art, h.pen_ay) {
+                3
+            } else if pen_one(h.pen_art, h.pen_ay) {
+                1
+            } else {
+                0
+            },
+            acc,
+        )
+    }
+    acc
+}
+
+pub fn points_of(id: u32) -> u32 { points_go(catalogue(), id, 0) }
+
+/// The catalogue uses the precedence tiers where the articles demand them.
+pub fn tiers_ok() -> bool {
+    tier_of(6) == 0
+        && tier_of(7) == 1
+        && tier_of(8) == 2
+        && tier_of(9) == 3
+        && tier_of(25) == 1
+        && tier_of(21) == 2
+        && tier_of(1) == 4
+}
+
+@overflow(wrap)
+pub fn penal_gap_go(rs: [Rule]) -> u32 {
+    let total: u32 = 0
+    for h in rs {
+        total += if h.pen_art == 0 {
+            if h.months != 0 { 1 } else if h.days != 0 { 1 } else { base.bit(h.fine != 0) }
+        } else {
+            0
+        }
+    }
+    total
+}
+
+/// A rule that states a penalty names the article that imposes it.
+pub fn sanctions_complete() -> bool { penal_gap_go(catalogue()) == 0 }
+
+@overflow(wrap)
+pub fn articles_named_go(rs: [Rule]) -> u32 {
+    let total: u32 = 0
+    for h in rs {
+        total += base.bit(h.art == 0)
+    }
+    total
+}
+
+/// A rule with no article cannot be checked against the statute.
+pub fn articles_named() -> bool { articles_named_go(catalogue()) == 0 }

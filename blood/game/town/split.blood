@@ -1,0 +1,578 @@
+// lajur — the town: The split: streets inside a block, and what the cuts leave standing.
+// `page/town.blood` names the town's functions for the page.
+namespace game.town.split
+
+// ===========================================================================
+// The split: streets inside a block
+//
+// The lattice above is the coarse tier, and left alone it is a grid: every
+// junction is a four-way and no street ever ends. Barthelemy and Boeing's
+// hundred-city sample puts the median street network at 18% four-way junctions
+// and 14% dead ends, and Indonesia is the most dispersed of the large countries
+// (Barrington-Leigh and Millard-Ball). So each block is cut again, the way
+// Vanegas et al. subdivide a block into parcels, but with streets.
+//
+// A block has its own frame: `u` runs from its west street to its east street
+// and `v` from its south street to its north street, each in thousand-and-
+// twenty-fourths. The frame is a Coons patch of the block's four street curves,
+// so an edge of the frame is the street itself and a line of constant `u` or `v`
+// bends the way the streets around it bend. The cuts are made in the frame: a
+// node of the cut tree is a rectangle there, and a cut is a line of constant
+// `u` or `v` that halves it. A node is a path: 1 is the block, and the children
+// of p are 2p and 2p+1. A cut lands on the sides of its rectangle, so it makes a
+// T at each end and never a four-way. Three kinds of cut, and one that does not
+// cut:
+//
+//   Through  a lokal street, side to side
+//   Gang     a gang, side to side, so it links
+//   Stub     a gang that stops inside the block, a dead end; its block is not
+//            cut again, so the dead end serves the block it stands in
+//   Whole    the block is small enough, or dense enough, to stay as it is
+//
+// The size of a rectangle is its share of the block's own width and depth in
+// centimetres, so a cut is decided by index arithmetic and the frame is only
+// evaluated where a point is drawn. Whether a rectangle is cut again comes from
+// a smooth density field in the plane: where it is high the blocks are small
+// and the grain fine, where it is low they stay large. The column the river
+// runs through is never cut: water is not a block.
+// ===========================================================================
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Rect { u0: u32, u1: u32, v0: u32, v1: u32 }
+
+@derive(Copy, Eq)
+pub enum SplitKind {
+    Whole
+    Through
+    Gang
+    Stub
+}
+
+/// The deepest a block is cut: three cuts down, so at most eight rectangles.
+pub const SPLIT_DEPTH: u32 = 3
+
+@overflow(wrap)
+pub fn split_roll(i: u32, j: u32, p: u32, seed: u32, k: u32) -> u32 {
+    (game.town.lattice.mix((i * 8 + j) * 64 + p, seed + k * 7919) >> 12) % 1000
+}
+
+// ---------------------------------------------------------------------------
+// The density field: value noise on a 200 m grid, eased between its corners.
+// ---------------------------------------------------------------------------
+
+pub const FIELD_CELL_CM: u32 = 20000
+
+@overflow(wrap)
+pub fn field_corner(gx: u32, gz: u32, seed: u32) -> u32 {
+    game.town.lattice.mix(gx * 97 + gz, seed + 31) % 1000
+}
+
+@overflow(wrap)
+pub fn field_blend(a: u32, b: u32, f: u32) -> u32 { (a * (1000 - f) + b * f) / 1000 }
+
+// ---------------------------------------------------------------------------
+// The frame
+// ---------------------------------------------------------------------------
+
+/// A point of the block at (u, v): the two ruled surfaces between opposite
+/// streets, less the bilinear patch of the four corners, which both count. At
+/// each edge this is the street's own curve. The sum is taken before the
+/// difference, so nothing wraps below zero.
+@overflow(wrap)
+pub fn patch(i: u32, j: u32, u: u32, v: u32, seed: u32) -> game.town.lattice.Pt {
+    let along = game.town.blocks.mix_pt(
+        game.town.streets.at(game.town.streets.curve_of(i, j, .East, seed), u),
+        game.town.streets.at(game.town.streets.curve_of(i, j + 1, .East, seed), u),
+        v,
+    )
+    let across = game.town.blocks.mix_pt(
+        game.town.streets.at(game.town.streets.curve_of(i, j, .South, seed), v),
+        game.town.streets.at(game.town.streets.curve_of(i + 1, j, .South, seed), v),
+        u,
+    )
+    let corners = game.town.blocks.quad_point(
+        game.town.lattice.site(i, j, seed),
+        game.town.lattice.site(i + 1, j, seed),
+        game.town.lattice.site(i + 1, j + 1, seed),
+        game.town.lattice.site(i, j + 1, seed),
+        u,
+        v,
+    )
+    game.town.lattice.Pt { x: along.x + across.x - corners.x, z: along.z + across.z - corners.z }
+}
+
+/// The block's width along `u` and depth along `v`, in centimetres: the mean of
+/// its two opposite streets, each measured as the chord between its junctions.
+@derive(Copy, Eq)
+pub struct Size { w: u32, h: u32 }
+
+@overflow(wrap)
+pub fn block_size(i: u32, j: u32, seed: u32) -> Size {
+    Size {
+        w: game.town.blocks.side_len(i, j, 0, seed) + game.town.blocks.side_len(i, j, 2, seed) >> 1,
+        h: game.town.blocks.side_len(i, j, 3, seed) + game.town.blocks.side_len(i, j, 1, seed) >> 1,
+    }
+}
+
+/// A share of the frame, in centimetres.
+@overflow(wrap)
+pub fn share_cm(total: u32, lo: u32, hi: u32) -> u32 { total * (hi - lo) >> 10 }
+
+pub fn rect_w(r: Rect, s: Size) -> u32 { share_cm(s.w, r.u0, r.u1) }
+
+pub fn rect_h(r: Rect, s: Size) -> u32 { share_cm(s.h, r.v0, r.v1) }
+
+/// A cut runs across the longer side, so it halves the longer one.
+pub fn cuts_wide(r: Rect, s: Size) -> bool { rect_h(r, s) <= rect_w(r, s) }
+
+/// Where the cut lands: a third to two thirds of the way along the side it halves.
+@overflow(wrap)
+pub fn cut_t(i: u32, j: u32, p: u32, seed: u32) -> u32 {
+    370 + split_roll(i, j, p, seed, 1) * 290 / 1000
+}
+
+@overflow(wrap)
+pub fn cut_at(lo: u32, hi: u32, t: u32) -> u32 { lo + ((hi - lo) * t >> 10) }
+
+pub fn cut_line(r: Rect, wide: bool, t: u32) -> u32 {
+    if wide { cut_at(r.u0, r.u1, t) } else { cut_at(r.v0, r.v1, t) }
+}
+
+pub fn half_first(r: Rect, wide: bool, m: u32) -> Rect {
+    if wide { Rect { u1: m, ..r } } else { Rect { v1: m, ..r } }
+}
+
+pub fn half_second(r: Rect, wide: bool, m: u32) -> Rect {
+    if wide { Rect { u0: m, ..r } } else { Rect { v0: m, ..r } }
+}
+
+pub fn whole_rect() -> Rect { Rect { u0: 0, u1: 1024, v0: 0, v1: 1024 } }
+
+/// The path's own two powers: the node below `node` on the way to `p`.
+pub fn depth_of(p: u32) -> u32 {
+    if p < 2 {
+        0
+    } else if p < 4 {
+        1
+    } else if p < 8 {
+        2
+    } else {
+        3
+    }
+}
+
+@overflow(wrap)
+pub fn node_next(p: u32, node: u32) -> u32 {
+    base.div(
+        p,
+        match depth_of(p) - depth_of(node) - 1 {
+            0 => 1
+            1 => 2
+            _ => 4
+        },
+    )
+}
+
+/// One step down the path: the rectangle of `node`'s child that lies on the way
+/// to p.
+pub fn rect_step(r: Rect, s: Size, i: u32, j: u32, node: u32, next: u32, seed: u32) -> Rect {
+    let wide = cuts_wide(r, s)
+    let m = cut_line(r, wide, cut_t(i, j, node, seed))
+    if next & 1 == 0 { half_first(r, wide, m) } else { half_second(r, wide, m) }
+}
+
+/// The rectangle at path p: as many steps as the path is deep.
+pub fn rect_of(i: u32, j: u32, p: u32, seed: u32) -> Rect {
+    let size = block_size(i, j, seed)
+    let r = whole_rect()
+    let node: u32 = 1
+    for _ in 0..depth_of(p) {
+        let next = node_next(p, node)
+        r = rect_step(r, size, i, j, node, next, seed)
+        node = next
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------
+// What a rectangle does: cut, or stay
+// ---------------------------------------------------------------------------
+
+/// The side a rectangle is cut across, in centimetres: coarser where the field
+/// is low. A hundred and sixty-five metres at the sparse end, sixty at the dense
+/// end, and each rectangle is its own factor of 0.8 to 1.3 of that, so the grain
+/// is not a measure.
+@overflow(wrap)
+pub fn cut_target_cm(d: u32, r: u32) -> u32 {
+    let least = 15000 - d * 95 / 10
+    least * (800 + (r >> 1)) / 1000
+}
+
+/// The narrowest side a rectangle may be cut across.
+pub const CUT_FLOOR_CM: u32 = 3000
+
+/// The density is the field at the block's centre, read once for the whole tree
+/// of cuts that block makes: a block is smaller than the field's own grid, so
+/// the field barely moves across it.
+@overflow(wrap)
+pub fn block_density(i: u32, j: u32, seed: u32) -> u32 {
+    let c = game.town.blocks.mix_pt(
+        game.town.lattice.site(i, j, seed),
+        game.town.lattice.site(i + 1, j + 1, seed),
+        512,
+    )
+    let gx = c.x / FIELD_CELL_CM
+    let gz = c.z / FIELD_CELL_CM
+    let fx = game.town.lattice.ease(c.x % FIELD_CELL_CM / 20)
+    let fz = game.town.lattice.ease(c.z % FIELD_CELL_CM / 20)
+    let top = field_blend(field_corner(gx, gz, seed), field_corner(gx + 1, gz, seed), fx)
+    let bot = field_blend(field_corner(gx, gz + 1, seed), field_corner(gx + 1, gz + 1, seed), fx)
+    field_blend(top, bot, fz)
+}
+
+pub fn cutkind_pick(stub: bool, gang: bool) -> SplitKind {
+    if stub { .Stub } else if gang { .Gang } else { .Through }
+}
+
+pub fn cutkind_of(c: u32) -> SplitKind {
+    if c == 0 { .Whole } else { cutkind_pick(c == 3, c == 2) }
+}
+
+pub fn code_in(r: Rect, s: Size, d: u32, i: u32, j: u32, node: u32, seed: u32) -> u32 {
+    let w = rect_w(r, s)
+    let t = rect_h(r, s)
+    match {
+        // A rectangle exists only below cuts that went through: a stub leaves its block
+        // in one piece. So the kind at a path is found from the block down, and the walk
+        // stops, as Whole, at the first node that does not carry on.
+        if i != game.town.lattice.RIVER_GAP
+            && depth_of(node) < SPLIT_DEPTH
+            && cut_target_cm(d, split_roll(i, j, node, seed, 4)) <= std.num.max(w, t)
+            && CUT_FLOOR_CM <= std.num.min(w, t) {
+            let r2 = split_roll(i, j, node, seed, 3)
+            cutkind_pick(r2 < 300, r2 < 520)
+        } else {
+            SplitKind.Whole
+        }
+    } {
+        .Whole => 0
+        .Through => 1
+        .Gang => 2
+        .Stub => 3
+    }
+}
+
+pub fn split_code(i: u32, j: u32, p: u32, seed: u32) -> u32 {
+    let size = block_size(i, j, seed)
+    let density = block_density(i, j, seed)
+    let node: u32 = 1
+    for _ in 0..4 {
+        let here = code_in(rect_of(i, j, node, seed), size, density, i, j, node, seed)
+        if node == p { return here }
+        if !(here == 1 || here == 2) { return 0 }
+        node = node_next(p, node)
+    }
+    0
+}
+
+/// Half the carriageway, in centimetres: a lokal street, and a gang.
+pub fn split_half_cm(k: SplitKind) -> u32 {
+    match k {
+        .Whole => 0
+        .Through => 300
+        .Gang | .Stub => 150
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A cut on the ground
+//
+// A cut is the line of constant `u` (or `v`) across its rectangle. Where an end
+// of it meets one of the block's own streets, it stops at that street's
+// carriageway, so the gang opens onto the road and does not lie on it; where it
+// meets a cut above it, it stops at that cut's centre line, which is the same
+// asphalt. A stub stops between 45% and 76% of the way across.
+// ---------------------------------------------------------------------------
+
+/// The street half-width an end of the cut meets, as a share of the frame: zero
+/// inside the block, where the end meets another cut.
+@overflow(wrap)
+pub fn end_trim(edge: bool, half: u32, total: u32) -> u32 {
+    if edge { base.div(half * 1024, std.num.max(total, 1)) } else { 0 }
+}
+
+@derive(Copy, Eq)
+pub struct Span { fixed: u32, from: u32, to: u32 }
+
+@overflow(wrap)
+pub fn cut_span(i: u32, j: u32, p: u32, seed: u32) -> Span {
+    let r = rect_of(i, j, p, seed)
+    let s = block_size(i, j, seed)
+    let wide = cuts_wide(r, s)
+    let reach = 460 + split_roll(i, j, p, seed, 5) * 320 / 1000
+    let lo = if wide { r.v0 } else { r.u0 }
+    let hi = if wide { r.v1 } else { r.u1 }
+    let total = if wide { s.h } else { s.w }
+    let lo_half = if wide {
+        game.town.blocks.south_half(i, j)
+    } else {
+        game.town.junction.half_cm(game.town.junction.street_of(i, j, .South))
+    }
+    let hi_half = if wide {
+        game.town.blocks.north_half(i, j)
+    } else {
+        game.town.junction.half_cm(game.town.junction.street_of(i + 1, j, .South))
+    }
+    let from = lo + end_trim(lo == 0, lo_half, total)
+    let end = hi - end_trim(hi == 1024, hi_half, total)
+    Span {
+        fixed: cut_line(r, wide, cut_t(i, j, p, seed)),
+        from,
+        to: if split_code(i, j, p, seed) == 3 { cut_at(lo, hi, reach) } else { end },
+    }
+}
+
+/// How many steps a cut is drawn in.
+pub const CUT_STEPS: u32 = 8
+
+/// A point of a cut: `fixed` across it and `t` along it.
+pub fn frame_pt(wide: bool, i: u32, j: u32, fixed: u32, t: u32, seed: u32) -> game.town.lattice.Pt {
+    if wide { patch(i, j, fixed, t, seed) } else { patch(i, j, t, fixed, seed) }
+}
+
+/// The point `k` of `cut_steps` along a cut, on the ground.
+@overflow(wrap)
+pub fn span_point(sp: Span, wide: bool, i: u32, j: u32, k: u32, seed: u32) -> game.town.lattice.Pt {
+    let t = sp.from + (sp.to - sp.from) * k / CUT_STEPS
+    frame_pt(wide, i, j, sp.fixed, t, seed)
+}
+
+pub fn split_point(i: u32, j: u32, p: u32, k: u32, seed: u32) -> game.town.lattice.Pt {
+    span_point(
+        cut_span(i, j, p, seed),
+        cuts_wide(rect_of(i, j, p, seed), block_size(i, j, seed)),
+        i,
+        j,
+        k,
+        seed,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The town's tally
+//
+// One walk down each block's cut tree, each node visited once with its
+// rectangle in hand. A node counts only while every cut above it went through,
+// which is the `live` flag, 1 or 0. Everything the laws ask is counted in the
+// one walk and kept in one number, a byte each: the cuts that are streets,
+// gangs and stubs, and the cuts that leave a half narrower than the floor. No
+// point of the frame is evaluated: the walk is index arithmetic on the block's
+// two sizes.
+// ---------------------------------------------------------------------------
+
+/// Both halves of a cut keep at least this much width, so no cut leaves a sliver.
+pub const HALF_FLOOR_CM: u32 = 900
+
+pub fn narrow(r: Rect, s: Size) -> u32 {
+    if std.num.min(rect_w(r, s), rect_h(r, s)) < HALF_FLOOR_CM { 1 } else { 0 }
+}
+
+/// A block has at most seven cuts, so no byte of the tally can overflow.
+@overflow(wrap)
+pub fn tally_node(
+    depth: u32,
+    r: Rect,
+    s: Size,
+    d: u32,
+    i: u32,
+    j: u32,
+    node: u32,
+    seed: u32,
+    live: u32,
+) -> u32 {
+    if depth == 0 {
+        0
+    } else {
+        let code = code_in(r, s, d, i, j, node, seed)
+        let wide = cuts_wide(r, s)
+        let m = cut_line(r, wide, cut_t(i, j, node, seed))
+        let lo = half_first(r, wide, m)
+        let hi = half_second(r, wide, m)
+        let below = live * (if code == 1 || code == 2 { 1 } else { 0 })
+        live
+                * (match code {
+                    1 => 1
+                    2 => 256
+                    3 => 65536
+                    _ => 0
+                })
+            + (1 << 24) * (below * std.num.max(narrow(lo, s), narrow(hi, s)))
+            + tally_node(depth - 1, lo, s, d, i, j, node * 2, seed, below)
+            + tally_node(depth - 1, hi, s, d, i, j, node * 2 + 1, seed, below)
+    }
+}
+
+/// Blocks are the cells between nodes: cols - 1 across.
+@overflow(wrap)
+pub fn tally_blocks(count: u32, seed: u32) -> u32 {
+    let total: u32 = 0
+    for n in 0..count {
+        let i = base.rem(n, game.town.lattice.COLS - 1)
+        let j = base.div(n, game.town.lattice.COLS - 1)
+        total += tally_node(
+            3,
+            whole_rect(),
+            block_size(i, j, seed),
+            block_density(i, j, seed),
+            i,
+            j,
+            1,
+            seed,
+            if game.town.blocks.block_exists(i, j) { 1 } else { 0 },
+        )
+    }
+    total
+}
+
+@overflow(wrap)
+pub fn town_cuts(seed: u32) -> u32 {
+    tally_blocks((game.town.lattice.COLS - 1) * (game.town.lattice.ROWS - 1), seed)
+}
+
+pub fn cuts_through(t: u32) -> u32 { t & 255 }
+
+pub fn cuts_gang(t: u32) -> u32 { t >> 8 & 255 }
+
+pub fn cuts_stub(t: u32) -> u32 { t >> 16 & 255 }
+
+/// The lattice's own nodes, and two more for each cut: a T at each end of a
+/// side-to-side cut, a T and a dead end for a stub. Every node of degree one
+/// counts as a junction in the sense of the hundred-city sample.
+@overflow(wrap)
+pub fn junctions_of(t: u32) -> u32 {
+    game.town.lattice.COLS * game.town.lattice.ROWS
+        + (cuts_through(t) + cuts_gang(t) + cuts_stub(t) << 1)
+}
+
+@overflow(wrap)
+pub fn split_holds(t: u32) -> bool {
+    0 < cuts_through(t)
+        && 0 < cuts_gang(t)
+        && 0 < cuts_stub(t)
+        && 5 * junctions_of(t) <= 100 * cuts_stub(t)
+        && 100 * cuts_stub(t) <= 25 * junctions_of(t)
+        && t >> 24 == 0
+}
+
+// ===========================================================================
+// What the cuts leave standing
+//
+// A cut is a street, and a lot cannot stand on a street. A lot, a prop or a
+// tree is built only if it keeps clear of every cut in its block by the cut's
+// half carriageway and a pavement. The frontage rows still run along the
+// lattice streets and the core grid still fills the middle; where a cut
+// crosses either, the cells it touches are left out and the street is the gap.
+// ===========================================================================
+
+/// Whether the point (px, pz) is at least `r` from the segment a to b. Wrapped
+/// differences are two's complement, so a product of them is the signed product
+/// and the sign is the top bit; every product stays under 2^31 at the size of a
+/// block. A point past either end is measured from that end.
+@overflow(wrap)
+pub fn seg_clear(
+    px: u32,
+    pz: u32,
+    a: game.town.lattice.Pt,
+    b: game.town.lattice.Pt,
+    r: u32,
+) -> bool {
+    let ex = b.x - a.x
+    let ez = b.z - a.z
+    let dx = px - a.x
+    let dz = pz - a.z
+    let fx = px - b.x
+    let fz = pz - b.z
+    let along = dx * ex + dz * ez
+    let wide = ex * ex + ez * ez
+    let cross = game.town.blocks.mag_of(dx * ez - dz * ex)
+    let near_a = dx * dx + dz * dz
+    let near_b = fx * fx + fz * fz
+    let beside = base.div(cross, std.num.max(base.sqrt(wide), 1))
+    let r2 = r * r
+    if along > 2147483647 {
+        r2 <= near_a
+    } else if wide < along {
+        r2 <= near_b
+    } else {
+        r <= beside
+    }
+}
+
+/// A cut on the ground is a curve, so a point is measured against it as four
+/// chords, a quarter of the cut each. A chord of a quarter of a block strays less
+/// than half a metre from the curve it stands for.
+pub fn cut_path(i: u32, j: u32, p: u32, seed: u32) -> Vec<game.town.lattice.Pt> {
+    let span = cut_span(i, j, p, seed)
+    let wide = cuts_wide(rect_of(i, j, p, seed), block_size(i, j, seed))
+    let out: Vec<game.town.lattice.Pt> = []
+    for k: u32 in 0..=4 { out.push(span_point(span, wide, i, j, k * 2, seed)) }
+    out
+}
+
+pub fn path_clear(pts: [game.town.lattice.Pt], px: u32, pz: u32, r: u32) -> bool {
+    for k in 1..pts.len() {
+        if !seg_clear(px, pz, pts[k - 1], pts[k], r) { return false }
+    }
+    true
+}
+
+/// A lot is clear of a cut when its centre and its four corners are.
+pub fn lot_off(l: game.town.blocks.Lot, pts: [game.town.lattice.Pt], r: u32) -> bool {
+    path_clear(pts, l.x, l.z, r)
+        && path_clear(pts, l.ax, l.az, r)
+        && path_clear(pts, l.bx, l.bz, r)
+        && path_clear(pts, l.cx, l.cz, r)
+        && path_clear(pts, l.dx, l.dz, r)
+}
+
+@overflow(wrap)
+pub fn cut_reach_cm(code: u32) -> u32 {
+    split_half_cm(cutkind_of(code)) + game.town.blocks.PAVEMENT_CM
+}
+
+/// The lot against each of the block's seven cuts that exists.
+pub fn lot_clear(l: game.town.blocks.Lot, i: u32, j: u32, seed: u32) -> bool {
+    for p: u32 in 1..=7 {
+        let code = split_code(i, j, p, seed)
+        if code != 0 && !lot_off(l, cut_path(i, j, p, seed), cut_reach_cm(code)) { return false }
+    }
+    true
+}
+
+pub fn prop_clear(prop: game.town.pavement.Prop, i: u32, j: u32, seed: u32) -> bool {
+    for p: u32 in 1..=7 {
+        let code = split_code(i, j, p, seed)
+        if code == 0 { continue }
+        if !path_clear(cut_path(i, j, p, seed), prop.x, prop.z, cut_reach_cm(code)) { return false }
+    }
+    true
+}
+
+/// What is built: a frontage lot, the prop in front of it, a core cell and the
+/// tree in a kebun are each left out where a cut runs through them.
+pub fn lot_built(i: u32, j: u32, side: u32, ring: u32, t: u32, seed: u32) -> bool {
+    lot_clear(game.town.blocks.lot_at(i, j, side, ring, t, seed), i, j, seed)
+}
+
+pub fn prop_built(i: u32, j: u32, side: u32, t: u32, seed: u32) -> bool {
+    lot_built(i, j, side, 0, t, seed)
+        && prop_clear(game.town.pavement.prop_at(i, j, side, t, seed), i, j, seed)
+}
+
+pub fn core_lot_built(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    lot_clear(game.town.blocks.core_lot_at(i, j, a, b, seed), i, j, seed)
+}
+
+pub fn core_tree_built(i: u32, j: u32, a: u32, b: u32, seed: u32) -> bool {
+    prop_clear(game.town.pavement.core_tree(i, j, a, b, seed), i, j, seed)
+}

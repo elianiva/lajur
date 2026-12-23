@@ -1,0 +1,375 @@
+// lajur — the vocabulary the laws share: which instruments exist, and the
+// numeric tables they state. Content only; no scenario logic.
+namespace law.model
+
+// ---------------------------------------------------------------------------
+// Instruments
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub enum Inst {
+    UU22
+    UU28
+    PP30
+    PP37
+    PP79
+    PM13
+    PM111
+    Perpol5
+}
+
+// ---------------------------------------------------------------------------
+// Speed, PM 111/2015 Pasal 3 ayat (4)
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq, std.Variants)
+pub enum Zone {
+    Residential
+    Urban
+    Intercity
+    Motorway
+}
+
+pub fn speed_limit(z: Zone) -> u32 {
+    match z {
+        .Residential => 30
+        .Urban => 50
+        .Intercity => 80
+        .Motorway => 100
+    }
+}
+
+/// A motorway is the only road with a floor as well as a ceiling.
+pub fn speed_floor(z: Zone) -> u32 {
+    match z {
+        .Residential | .Urban | .Intercity => 0
+        .Motorway => 60
+    }
+}
+
+/// Pasal 7 ayat (1): four grounds lower a limit below the national ceiling.
+@derive(Copy, Eq)
+pub enum Ground {
+    Accidents
+    Surface
+    Geometry
+    Community
+}
+
+pub const ACCIDENT_WINDOW_YEARS: u32 = 3
+
+// ---------------------------------------------------------------------------
+// Signs, PM 13/2014 Pasal 3, 10, 13, 17, 20, 28, 30
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub enum Sign {
+    Warning
+    Prohibition
+    Command
+    Guidance
+}
+
+@derive(Copy, Eq)
+pub enum Colour {
+    Yellow
+    Red
+    Blue
+    Green
+    Brown
+    Orange
+    White
+    Black
+}
+
+pub fn sign_base(s: Sign) -> Colour {
+    match s {
+        .Warning => .Yellow
+        .Prohibition => .White
+        .Command => .Blue
+        .Guidance => .Green
+    }
+}
+
+pub fn sign_border(s: Sign) -> Colour {
+    match s {
+        .Warning => .Black
+        .Prohibition => .Red
+        .Command | .Guidance => .White
+    }
+}
+
+pub fn sign_symbol(s: Sign) -> Colour {
+    match s {
+        .Warning | .Prohibition => .Black
+        .Command | .Guidance => .White
+    }
+}
+
+/// Pasal 28 ayat (1): a warning sign under temporary works turns orange.
+pub fn sign_base_temporary(s: Sign) -> Colour {
+    match s {
+        .Warning => .Orange
+        .Prohibition => .White
+        .Command => .Blue
+        .Guidance => .Green
+    }
+}
+
+/// Pasal 13 ayat (2): the end-of-prohibition sign is the exception: black border.
+pub fn sign_border_end_of_ban() -> Colour { .Black }
+
+// ---------------------------------------------------------------------------
+// What a sign requires of the driver, PM 13/2014 Tabel I to IV
+//
+// A warning sign names a hazard and a guidance sign gives information, so both
+// carry NoDuty. A prohibition or command sign posts one of the duties below.
+// The duty is the operative rule: the adjudicator charges a driver who breaks
+// it, and the catalogue says which sign posted it.
+// ---------------------------------------------------------------------------
+
+/// The road user a restriction names. Any covers a ban on every vehicle.
+@derive(Copy, Eq)
+pub enum Subject {
+    Any
+    Motorcycle
+    Car
+    Truck
+    Bus
+    Public
+    Special
+    Trailer
+    ThreeWheel
+    Bicycle
+    Pedestrian
+    Cart
+    Becak
+    Pedati
+    Delman
+    HorseRider
+    NonMotorized
+}
+
+@derive(Eq, std.EnumTag)
+pub enum Duty {
+    NoDuty
+    Stop
+    GiveWay
+    NoEntry { subjects: Vec<Subject> }
+    NoStopping
+    NoParking
+    NoLeftTurn
+    NoRightTurn
+    NoUTurn
+    NoUTurnOrRight
+    NoOvertaking
+    NoCloseFollowing { metres: u32 }
+    MaxSpeed { limit: u32 }
+    MinSpeed { limit: u32 }
+    KeepLeft
+    KeepRight
+    TurnLeft
+    TurnRight
+    GoStraight
+    ChoosePath
+    Roundabout
+    UseLane { subject: Subject }
+    UseChains
+    WeightLimit { limit: u32 }
+    AxleLimit { limit: u32 }
+    LengthLimit { limit: u32 }
+    HeightLimit { limit: u32 }
+    WidthLimit { limit: u32 }
+    DimensionLimit { width: u32, length: u32, height: u32, axle: u32 }
+    EndOfRestriction
+}
+
+// ---------------------------------------------------------------------------
+// Driving licences, Perpol 5/2021 Pasal 3 ayat (2), 4, 8
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub enum Sim {
+    A
+    AGeneral
+    BI
+    BIGeneral
+    BII
+    BIIGeneral
+    C
+    CI
+    CII
+    D
+    DI
+    International
+}
+
+/// Pasal 8. Zero means the regulation sets no age for the class.
+pub fn min_age(s: Sim) -> u32 {
+    match s {
+        .A => 17
+        .AGeneral | .BI => 20
+        .BIGeneral => 22
+        .BII => 21
+        .BIIGeneral => 23
+        .C => 17
+        .CI => 18
+        .CII => 19
+        .D | .DI => 17
+        .International => 0
+    }
+}
+
+/// Pasal 4 ayat (1) and (2), in months.
+pub fn sim_validity_months(s: Sim) -> u32 {
+    match s {
+        .International => 36
+        .A | .AGeneral | .BI | .BIGeneral | .BII | .BIIGeneral | .C | .CI | .CII | .D | .DI => 60
+    }
+}
+
+/// Pasal 3 ayat (2): the heaviest vehicle a car or bus licence covers.
+/// Zero means the class is bounded by another dimension instead.
+pub fn sim_max_weight(s: Sim) -> u32 {
+    match s {
+        .A | .AGeneral => 3500
+        .BI | .BIGeneral | .BII | .BIIGeneral | .C | .CI | .CII | .D => 0
+        .DI => 3500
+        .International => 0
+    }
+}
+
+/// The engine ceiling a motorcycle licence covers, in cubic centimetres.
+pub fn sim_max_cc(s: Sim) -> u32 {
+    match s {
+        .C => 250
+        .CI => 500
+        .CII | .A | .AGeneral | .BI | .BIGeneral | .BII | .BIIGeneral | .D | .DI | .International => 0
+    }
+}
+
+/// A ceiling of zero means the statute sets none for that dimension, so the
+/// class is unbounded there: a B class has no weight ceiling, CII no engine one.
+pub fn within_branch(ceiling: u32, value: u32, unbounded: bool) -> bool {
+    unbounded || value <= ceiling
+}
+
+pub fn within(ceiling: u32, value: u32) -> bool { within_branch(ceiling, value, ceiling == 0) }
+
+/// A class covers a vehicle only within both dimensions it is bounded by.
+pub fn sim_covers_vehicle(s: Sim, weight: u32, cc: u32) -> bool {
+    within(sim_max_weight(s), weight) && within(sim_max_cc(s), cc)
+}
+
+/// A general licence covers public carriage; a personal one does not.
+pub fn sim_public(s: Sim) -> bool { s is .AGeneral | .BIGeneral | .BIIGeneral | .International }
+
+// ---------------------------------------------------------------------------
+// The road network, PP 79/2013 Pasal 17, 19, 20
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+pub enum RoadFunction {
+    Arteri
+    Kolektor
+    Lokal
+    Lingkungan
+}
+
+@derive(Copy, Eq)
+pub enum RoadClass {
+    ClassI
+    ClassII
+    ClassIII
+}
+
+/// Pasal 19: the widest, longest, tallest and heaviest vehicle each class admits.
+pub fn class_max_width(c: RoadClass) -> u32 {
+    match c {
+        .ClassI | .ClassII => 2500
+        .ClassIII => 2100
+    }
+}
+
+pub fn class_max_length(c: RoadClass) -> u32 {
+    match c {
+        .ClassI => 18000
+        .ClassII => 12000
+        .ClassIII => 9000
+    }
+}
+
+pub fn class_max_height(c: RoadClass) -> u32 {
+    match c {
+        .ClassI | .ClassII => 4200
+        .ClassIII => 3500
+    }
+}
+
+/// The heaviest axle load, in tonnes.
+pub fn class_max_axle(c: RoadClass) -> u32 {
+    match c {
+        .ClassI => 10
+        .ClassII | .ClassIII => 8
+    }
+}
+
+pub fn class_admits(c: RoadClass, width: u32, length: u32, height: u32, axle: u32) -> bool {
+    width <= class_max_width(c)
+        && length <= class_max_length(c)
+        && height <= class_max_height(c)
+        && axle <= class_max_axle(c)
+}
+
+/// One when a national class has no age floor, which would be a gap in Pasal 8.
+pub fn age_gap(s: Sim) -> u32 { if s is .International { 0 } else { base.bit(min_age(s) == 0) } }
+
+@overflow(wrap)
+pub fn no_age_go(ss: [Sim], move bad: u32) -> u32 {
+    for h in ss {
+        bad += age_gap(h)
+    }
+    bad
+}
+
+/// Every class except the international one carries an age floor.
+pub fn no_age_classes() -> bool {
+    no_age_go(
+            [
+                .A,
+                .AGeneral,
+                .BI,
+                .BIGeneral,
+                .BII,
+                .BIIGeneral,
+                .C,
+                .CI,
+                .CII,
+                .D,
+                .DI,
+                .International,
+            ],
+            0,
+        )
+        == 0
+}
+
+pub fn count_inst(xs: [Inst]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_sign(xs: [Sign]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn count_ground(xs: [Ground]) -> u32 {
+    xs.len().to_u32()
+}
+
+pub fn instrument_count() -> u32 {
+    count_inst([.UU22, .UU28, .PP30, .PP37, .PP79, .PM13, .PM111, .Perpol5])
+}
+
+pub fn sign_count() -> u32 { count_sign([.Warning, .Prohibition, .Command, .Guidance]) }
+
+pub fn ground_count() -> u32 { count_ground([.Accidents, .Surface, .Geometry, .Community]) }

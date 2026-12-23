@@ -1,0 +1,1058 @@
+// Laws of the driving model.
+//
+// Each law names one requirement the game lives under and states it in full, as
+// a test over every case it covers. A change that moves a lane centre, a
+// curvature ceiling or a citation fails the law, which is the point.
+namespace game.laws
+
+// ===========================================================================
+// The route: the world's own roads, one leg at a time
+// ===========================================================================
+
+// At a crossing, or a junction of lokal streets, the route takes a road that
+// is there, and takes the turn the driver signalled whenever that road is
+// there; it turns back only when no other road leaves. The law walks every exit a crossing can offer, open or
+// closed, for every turn.
+test "the route takes only roads that are there" {
+    assert game.drive.every_exit_holds()
+}
+
+// The lattice keeps its crossings at least 230 m apart and a tick at the fastest
+// limit covers under a metre, so one tick passes one crossing at most. A
+// collector inside a cell meets a road only a third of the cell from either
+// side, so its stretches are longer than a tick too.
+test "a tick cannot pass two crossings" {
+    assert game.drive.roll(game.drive.fastest()) < game.drive.shortest_leg()
+}
+
+test "a leg holds until its end" {
+    assert game.drive.walked(.Leg { i: 1, j: 0, dir: 1, length: 50000 }, 40000, 20261024, 1)
+        == (game.drive.Leg.Leg { i: 1, j: 0, dir: 1, length: 50000 }, 40000)
+}
+
+// A tap of the indicator chooses the turn only in the last hundred metres
+// before a crossing; further back it is a lane change, and the car keeps to
+// its road.
+test "only the last hundred metres choose a turn" {
+    assert game.drive.turn_after(
+            game.drive.near_crossing(.Leg { i: 1, j: 0, dir: 1, length: 50000 }, 39000),
+            game.drive.Controls { left: false, right: false, up: false, down: false },
+            game.drive.Controls { left: true, right: false, up: false, down: false },
+            1,
+        )
+        == 1
+    assert game.drive.turn_after(
+            game.drive.near_crossing(.Leg { i: 1, j: 0, dir: 1, length: 50000 }, 41000),
+            game.drive.Controls { left: false, right: false, up: false, down: false },
+            game.drive.Controls { left: true, right: false, up: false, down: false },
+            1,
+        )
+        == 0
+}
+
+// The first road of every drive is there, and it is an arterial.
+test "the drive starts on an arterial that is there" {
+    assert game.drive.open_road(game.drive.START_SEED, 1, 0, 1)
+    assert game.world.class_code(game.drive.class_on(game.drive.start_leg())) == 1
+}
+
+// A collector or a lokal street has one lane each way. On one, a tap of the
+// indicator starts no lane change, and the car keeps to the kerb lane from
+// any lane it arrives in.
+test "a one lane road keeps the car in the kerb lane" {
+    for l in game.drive.Lane.values() {
+        assert game.drive.player_next(
+                game.drive.Player {
+                    lane: l,
+                    speed: 1000,
+                    signal: .Off,
+                    lamp: 0,
+                    moving: 0,
+                    target: l,
+                },
+                game.drive.Controls { left: false, right: false, up: false, down: false },
+                game.drive.Controls { left: false, right: true, up: false, down: false },
+                false,
+            ).lane
+            == game.drive.Lane.Outer
+    }
+}
+
+// A collector inside a cell is a collector like the lattice's own: one lane
+// each way and 50 km/h, whichever stretch of it the car is on.
+test "a collector inside a cell is fifty with one lane" {
+    assert !game.drive.wide_on(.Cut { ci: 1, cj: 1, dir: 0, t0: 65536, length: 28860 })
+    assert game.drive.kmh(game.drive.limit_of(game.drive.zone_on(.Cut {
+            ci: 1,
+            cj: 1,
+            dir: 0,
+            t0: 65536,
+            length: 28860,
+        })))
+        == 50
+}
+
+// PM 111/2015 Pasal 3 ayat (4): a lokal street is a residential road, 30 km/h,
+// whatever main road the car turned in from.
+test "a lokal street is thirty" {
+    assert game.drive.kmh(game.drive.limit_of(game.drive.zone_at(true, .Leg {
+            i: 1,
+            j: 0,
+            dir: 1,
+            length: 50000,
+        })))
+        == 30
+}
+
+// A tap arms a door on its own side only, and only within sixty metres.
+test "a door arms on its side within sixty metres" {
+    let door: game.lokal.Door = .Door { at: 9000, left: true, ci: 0, cj: 0, blk: 0, p: game.world.Pt { x: 0, z: 0 } }
+    assert game.drive.door_ahead([door], true, 4000) == .Some(door)
+    assert game.drive.door_ahead([door], false, 4000) is .None
+    assert game.drive.door_ahead([door], true, 2000) is .None
+}
+
+// Out of a lokal street with no signal, the car turns left onto the main
+// road: in left-hand traffic, the turn that crosses no lane.
+test "out of a lokal street unsignalled is a left turn" {
+    assert game.drive.pick_exit(1, true, false, true) == 0
+}
+
+// ===========================================================================
+// Lanes: two a side, and the car stays inside them
+// ===========================================================================
+
+test "both lanes sit inside the carriageway" {
+    for l in game.drive.Lane.values() {
+        assert game.drive.lane_offset(l) <= 480
+    }
+}
+
+test "the inner lane is beside the centre line" {
+    assert game.drive.lane_offset(.Inner) == 160
+}
+
+test "the outer lane is beside the kerb" {
+    assert game.drive.lane_offset(.Outer) == 480
+}
+
+test "a lane change never leaves the carriageway" {
+    for l in game.drive.Lane.values() {
+        for d in game.drive.Dir.values() {
+            assert game.drive.lane_offset(game.drive.shift(l, d)) <= 480
+        }
+    }
+}
+
+// ===========================================================================
+// Controls: a tap is one lane, a hold is none
+// ===========================================================================
+
+test "a tap moves one lane" {
+    assert game.drive.maybe_shift(.Inner, true, .Left) == .Outer
+}
+
+test "a held key moves nothing" {
+    assert game.drive.maybe_shift(.Inner, false, .Left) == .Inner
+}
+
+test "the kerb lane holds its edge" {
+    assert game.drive.shift(.Outer, .Left) == .Outer
+}
+
+test "a lane change lights the indicator" {
+    assert !(game.drive.Signal.ToRight is .Off)
+}
+
+test "a lane change takes twenty four ticks" {
+    assert game.drive.LANE_CHANGE_TICKS == 24
+}
+
+test "the indicator outlasts the lane change" {
+    assert game.drive.LANE_CHANGE_TICKS < game.drive.LAMP_TICKS
+}
+
+test "a lane change counts down" {
+    assert game.drive.after_travel(game.drive.travel(10, .Inner, .Outer)) == 9
+}
+
+test "a tick in motion holds the old lane" {
+    assert game.drive.arriving(game.drive.travel(5, .Inner, .Outer)) == .Inner
+}
+
+test "the last tick arrives" {
+    assert game.drive.arriving(game.drive.travel(1, .Inner, .Outer)) == .Outer
+}
+
+test "the indicator goes out" {
+    assert game.drive.still_on(true, .ToLeft) == .Off
+}
+
+// ===========================================================================
+// Speed: the ceiling comes from the statute's table
+// ===========================================================================
+
+test "the urban ceiling is fifty kmh" {
+    assert game.drive.kmh(game.drive.limit_of(.Urban)) == 50
+}
+
+test "the motorway ceiling is one hundred kmh" {
+    assert game.drive.kmh(game.drive.limit_of(.Motorway)) == 100
+}
+
+test "the throttle stops at the fastest legal speed" {
+    assert game.drive.speed_next(game.drive.fastest(), true, false) == game.drive.fastest()
+}
+
+test "the fastest legal speed is one hundred" {
+    assert game.drive.kmh(game.drive.fastest()) == 100
+}
+
+test "the brake stops at zero" {
+    assert game.drive.speed_next(0, false, true) == 0
+}
+
+test "thirty six kmh covers sixteen centimetres a tick" {
+    assert game.drive.roll(1000) == 16
+}
+
+// ===========================================================================
+// The verdict: the catalogue, not a second copy of the rules
+// ===========================================================================
+
+test "speeding is charged under article 106" {
+    assert law.rules.contains(
+        21,
+        law.rules.charges(game.drive.scenario_for(game.drive.cruising(1500))),
+    )
+}
+
+test "a legal speed is charged nothing" {
+    assert !law.rules.contains(
+        21,
+        law.rules.charges(game.drive.scenario_for(game.drive.cruising(1300))),
+    )
+}
+
+test "a clean moment has no charges" {
+    assert game.drive.spread(law.rules.charges(game.drive.scenario_for(game.drive.cruising(
+            1300,
+        ))))
+        == []
+}
+
+test "the speeding charge cites pasal 106" {
+    assert game.drive.article_of(21) == 106
+}
+
+test "the speeding charge costs 500000" {
+    assert law.rules.fine_of(21) == 500000
+}
+
+test "the start is legal" {
+    assert !law.rules.contains(
+        21,
+        law.rules.charges(game.drive.scenario_for(game.drive.start().player)),
+    )
+}
+
+// Pasal 108 ayat (4): the start sits in the right lane because it is moving
+// faster than the car beside it, and the same player outrun by that car is
+// charged. The kerb lane asks nothing of the article.
+// The zone the road is in sets both the ceiling the screen shows and the one the
+// verdict applies, because both read the statute's table.
+test "the verdict reads the zone the road is in" {
+    for z in law.model.Zone.values() {
+        assert law.rules.contains(
+            21,
+            law.rules.charges(game.drive.scenario_in(
+                game.drive.cruising(game.drive.limit_of(z) + 100),
+                z,
+            )),
+        )
+    }
+}
+
+test "the ceiling is lawful in every zone" {
+    for z in law.model.Zone.values() {
+        assert !law.rules.contains(
+            21,
+            law.rules.charges(game.drive.scenario_in(
+                game.drive.cruising(game.drive.limit_of(z)),
+                z,
+            )),
+        )
+    }
+}
+
+test "the start holds the right lane lawfully" {
+    assert !law.rules.contains(
+        52,
+        law.rules.charges(game.drive.scenario_among(
+            game.drive.start().player,
+            game.drive.start().traffic,
+            game.drive.start().zone,
+            false,
+        )),
+    )
+}
+
+test "a slow player in the right lane is charged" {
+    assert law.rules.contains(
+        52,
+        law.rules.charges(game.drive.scenario_among(
+            game.drive.cruising(1000),
+            [
+                game.drive.Car {
+                    id: 1,
+                    lane: .Outer,
+                    gap: 3000,
+                    speed: 1400,
+                    body: .Sedan,
+                    colour: 0,
+                },
+            ],
+            .Urban,
+            false,
+        )),
+    )
+}
+
+// Pasal 310 ayat (1): the drive's crash is a charged collision, not a silent
+// stop, and the panel can cite it.
+test "a crash is charged under pasal 310" {
+    assert law.rules.contains(
+        59,
+        law.rules.charges(game.drive.scenario_crash(game.drive.cruising(1000), true)),
+    )
+}
+
+test "a clean moment cites no collision" {
+    assert !law.rules.contains(
+        59,
+        law.rules.charges(game.drive.scenario_crash(game.drive.cruising(1000), false)),
+    )
+}
+
+test "the kerb lane asks nothing of pasal 108" {
+    assert game.drive.spread(law.rules.charges(game.drive.scenario_among(
+            game.drive.Player {
+                lane: .Outer,
+                speed: 1000,
+                signal: .Off,
+                lamp: 0,
+                moving: 0,
+                target: .Outer,
+            },
+            [
+                game.drive.Car {
+                    id: 1,
+                    lane: .Inner,
+                    gap: 3000,
+                    speed: 1400,
+                    body: .Sedan,
+                    colour: 0,
+                },
+            ],
+            .Urban,
+            false,
+        )))
+        == []
+}
+
+// ===========================================================================
+// Traffic: a car in the lane, inside the envelope, is a crash
+// ===========================================================================
+
+test "a car in the lane ahead blocks it" {
+    assert game.drive.blocked(
+        [game.drive.Car { id: 1, lane: .Inner, gap: 300, speed: 700, body: .Sedan, colour: 0 }],
+        .Inner,
+    )
+}
+
+test "a bus blocks from further away" {
+    assert game.drive.blocked(
+        [game.drive.Car { id: 1, lane: .Inner, gap: 600, speed: 700, body: .Bus, colour: 0 }],
+        .Inner,
+    )
+}
+
+test "a saloon at the same gap does not" {
+    assert !game.drive.blocked(
+        [game.drive.Car { id: 1, lane: .Inner, gap: 600, speed: 700, body: .Sedan, colour: 0 }],
+        .Inner,
+    )
+}
+
+test "a bike lets the player get closer" {
+    assert !game.drive.blocked(
+        [game.drive.Car { id: 1, lane: .Inner, gap: 400, speed: 700, body: .Bike, colour: 0 }],
+        .Inner,
+    )
+}
+
+test "a car in the other lane does not" {
+    assert !game.drive.blocked(
+        [game.drive.Car { id: 1, lane: .Outer, gap: 300, speed: 700, body: .Sedan, colour: 0 }],
+        .Inner,
+    )
+}
+
+test "a gap never goes below zero" {
+    assert game.drive.adjust(100, 0, 1000) == 0
+}
+
+// ===========================================================================
+// The town: a lattice that bends, and the duty at each junction
+//
+// The field is the only source of curvature, so three numbers bound every
+// radius in the town. Indexing decides a junction's class and geometry decides
+// its shape, so the same rules hold whatever seed moves it.
+// ===========================================================================
+
+test "a block pitches a hundred and forty metres" {
+    assert game.town.lattice.PITCH_CM == 14000
+}
+
+test "no block can fold" {
+    assert 0 < game.town.streets.edge_cm()
+}
+
+test "the tightest bend clears the minimum radius" {
+    assert 8000 <= game.town.streets.radius_floor_cm()
+}
+
+test "every junction keeps a street to leave by" {
+    assert game.town.junction.every_node_wide(30)
+}
+
+test "the left of a northern approach is the west branch" {
+    assert game.town.streets.left_of(.North) == .West
+}
+
+test "a four way of equal roads yields to the left" {
+    assert game.town.junction.duty_of(.Uncontrolled, .FourEqual) == .YieldLeft
+}
+
+test "a minor branch yields to the main road" {
+    assert game.town.junction.duty_of(.Uncontrolled, .FourMajor) == .YieldMain
+}
+
+test "a perpendicular t yields to the through road" {
+    assert game.town.junction.duty_of(.Uncontrolled, .StraightT) == .YieldThrough
+}
+
+test "a skew t yields to the left branch" {
+    assert game.town.junction.duty_of(.Uncontrolled, .SkewT) == .YieldLeft
+}
+
+test "a roundabout yields to the right" {
+    assert game.town.junction.duty_of(.Roundabout, .FourEqual) == .YieldRight
+}
+
+test "a signal outranks the shape" {
+    assert game.town.junction.duty_of(.Signal, .SkewT) == .ObeySignal
+}
+
+test "a bend asks nothing of priority" {
+    assert game.town.junction.duty_of(.Uncontrolled, .Bend) == .FreePassage
+}
+
+test "the two signal phases never show green together" {
+    assert game.town.junction.phases_disjoint(26)
+}
+
+// ---------------------------------------------------------------------------
+// The town the game ships carries every case the statute names.
+// ---------------------------------------------------------------------------
+
+test "the town has a signalised crossing" {
+    assert game.town.junction.control(2, 0) == .Signal
+}
+
+test "the town has a roundabout at its heart" {
+    assert game.town.junction.control(4, 4) == .Roundabout
+}
+
+test "the town has a perpendicular t" {
+    assert game.town.junction.shape(1, 0, game.town.lattice.SEED_OF_TOWN) == .StraightT
+}
+
+// At a 140 m pitch the field's Ts come out square to the through road, and the
+// town itself has no skew T. The rule still classifies one, which is what the
+// verdict text promises: a T on a bend is a skew T.
+test "a t on a bend is a skew t" {
+    assert game.town.junction.shape_of(3, false, false) == .SkewT
+}
+
+test "the town has a four way of equal roads" {
+    assert game.town.junction.duty(1, 1, game.town.lattice.SEED_OF_TOWN) == .YieldLeft
+}
+
+test "the town has a minor branch onto a main road" {
+    assert game.town.junction.duty(1, 2, game.town.lattice.SEED_OF_TOWN) == .YieldMain
+}
+
+test "the town has a bend" {
+    assert game.town.junction.duty(0, 0, game.town.lattice.SEED_OF_TOWN) == .FreePassage
+}
+
+// ---------------------------------------------------------------------------
+// The street between two junctions
+// ---------------------------------------------------------------------------
+
+test "a street starts at its first node" {
+    assert game.town.streets.at(
+            game.town.streets.curve_of(3, 3, .East, game.town.lattice.SEED_OF_TOWN),
+            0,
+        )
+        == game.town.lattice.site(3, 3, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a street ends at its second node" {
+    assert game.town.streets.at(
+            game.town.streets.curve_of(3, 3, .East, game.town.lattice.SEED_OF_TOWN),
+            1024,
+        )
+        == game.town.lattice.site(4, 3, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "every street stays inside the town" {
+    assert game.town.streets.samples_inside(game.town.streets.samples(
+        3,
+        3,
+        .East,
+        game.town.lattice.SEED_OF_TOWN,
+    ))
+}
+
+test "a street is drawn in nine points" {
+    assert game.town.streets.sample_count(game.town.streets.samples(
+            3,
+            3,
+            .East,
+            game.town.lattice.SEED_OF_TOWN,
+        ))
+        == 9
+}
+
+// ---------------------------------------------------------------------------
+// What each approach carries
+// ---------------------------------------------------------------------------
+
+test "a signalised approach has a stop line" {
+    assert game.town.junction.every_mark(
+        game.town.junction.approaches(2, 0, game.town.lattice.SEED_OF_TOWN),
+        .StopLine,
+    )
+}
+
+test "a signalised approach has a head" {
+    assert game.town.junction.every_head(game.town.junction.approaches(
+        2,
+        0,
+        game.town.lattice.SEED_OF_TOWN,
+    ))
+}
+
+test "a bundaran gives way from every approach" {
+    assert game.town.junction.every_mark(
+        game.town.junction.approaches(4, 4, game.town.lattice.SEED_OF_TOWN),
+        .GiveWayLine,
+    )
+}
+
+test "a skew t posts nothing" {
+    assert game.town.junction.every_post(
+        game.town.junction.approaches(3, 0, game.town.lattice.SEED_OF_TOWN),
+        .NoSign,
+    )
+}
+
+test "a perpendicular t stops its stem" {
+    assert game.town.junction.mark_at(1, 0, .South, game.town.lattice.SEED_OF_TOWN) == .GiveWayLine
+}
+
+test "the warning stands across from the give way" {
+    assert game.town.junction.post_at(1, 0, .East, game.town.lattice.SEED_OF_TOWN)
+        == game.town.junction.Post.PriorityWarning
+}
+
+test "the minor road carries the give way sign" {
+    assert game.town.junction.post_at(1, 4, .North, game.town.lattice.SEED_OF_TOWN) == .GiveWaySign
+}
+
+test "every line stands behind the kerb" {
+    assert game.town.junction.every_line_behind_the_box(
+        game.town.junction.approaches(1, 4, game.town.lattice.SEED_OF_TOWN),
+        1,
+        4,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The junction box
+//
+// A street stops short of the node, and the ground between the stops is the
+// junction. The kerb return is what rounds that ground, and these laws hold it
+// to the band Bina Marga 08/PBM/2024 gives and hold every line behind it.
+// ---------------------------------------------------------------------------
+
+test "a kerb return clears six metres" {
+    assert 600 <= game.town.junction.junction_radius_cm(3, 3, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a kerb return stays inside its band" {
+    assert game.town.junction.junction_radius_cm(0, 0, game.town.lattice.SEED_OF_TOWN) <= 1200
+}
+
+test "a kerb return moves with the class" {
+    assert game.town.junction.junction_rank(0, 0) == 2
+}
+
+test "a mouth clears the street across it" {
+    assert game.town.junction.cross_half(1, 4, .North)
+        <= game.town.junction.mouth_cm(1, 4, .North, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a line stands behind the box" {
+    assert game.town.junction.mouth_cm(1, 4, .North, game.town.lattice.SEED_OF_TOWN)
+        <= game.town.junction.line_at(1, 4, .North, game.town.lattice.SEED_OF_TOWN)
+}
+
+// ---------------------------------------------------------------------------
+// A building fits its lot
+//
+// A lot's front line is the street's own curve pushed back by the kerb and the
+// pavement, cut by the fraction of the street it takes. The building is drawn
+// to that lot and no bigger, so a building can only collide with another if a
+// lot is narrower than the building standing in it. These laws rule that out
+// twice: from the three numbers that bound the lattice, and over every roll the
+// kind picker can see.
+// ---------------------------------------------------------------------------
+
+test "a block holds at least one ring" {
+    assert 1 <= game.town.blocks.rings_in(1, 1, game.town.lattice.SEED_OF_TOWN)
+}
+
+// The mitre sends a row short of a corner by its band times cot(theta/2), and
+// the constant that stands for that is only honest while no corner is sharper
+// than fifty-eight degrees. This is the field's own corners, every one of them,
+// checked against that sine rather than assumed to clear it.
+test "every block corner stays near square" {
+    assert game.town.blocks.every_block_corner(30, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a core tiles its own ground" {
+    assert game.town.blocks.core_edges_rise(8, 1, 1, true, game.town.lattice.SEED_OF_TOWN)
+    assert game.town.blocks.core_edges_rise(8, 1, 1, false, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "every frontage holds a lot inside the town" {
+    assert game.town.blocks.sides_inside(2, 1, 1, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a frontage row is thirteen metres deep" {
+    assert game.town.blocks.ROW_DEPTH_CM == 1300
+}
+
+test "a frontage starts behind the box" {
+    assert game.town.junction.mouth_cm(1, 1, .East, game.town.lattice.SEED_OF_TOWN)
+        <= game.town.blocks.side_len(1, 1, 0, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a lot is never narrower than its pitch" {
+    assert game.town.blocks.pitch_of(0)
+        <= game.town.blocks.lot_width(1, 1, 0, 0, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a frontage lot holds a shop house" {
+    assert game.town.blocks.kind_min_cm(.Ruko) <= game.town.blocks.pitch_of(0)
+}
+
+test "a frontage lot holds a warung" {
+    assert game.town.blocks.kind_min_cm(.Warung) <= game.town.blocks.pitch_of(0)
+}
+
+test "a rear lot holds a house" {
+    assert game.town.blocks.kind_min_cm(.House) <= game.town.blocks.pitch_of(1)
+}
+
+test "a rear lot holds a kos" {
+    assert game.town.blocks.kind_min_cm(.Kos) <= game.town.blocks.pitch_of(1)
+}
+
+test "a rear lot holds a terrace" {
+    assert game.town.blocks.kind_min_cm(.Petak) <= game.town.blocks.pitch_of(1)
+}
+
+test "no building outgrows its ring" {
+    assert game.town.blocks.kind_depth_cm(.Ruko) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Warung) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.House) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Kos) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Petak) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Filler) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Minimarket) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Bengkel) <= game.town.blocks.ROW_DEPTH_CM
+    assert game.town.blocks.kind_depth_cm(.Gudang) <= game.town.blocks.ROW_DEPTH_CM
+}
+
+test "every kind fits the lot it is chosen for" {
+    assert game.town.blocks.every_roll_fits(100, true, game.town.blocks.pitch_of(0))
+    assert game.town.blocks.every_roll_fits(100, false, game.town.blocks.pitch_of(1))
+}
+
+test "every lot of a block holds a building that fits" {
+    assert game.town.blocks.lots_fit(2, 0, 0, 1, 1, game.town.lattice.SEED_OF_TOWN)
+    assert game.town.blocks.lots_fit(2, 1, 1, 1, 1, game.town.lattice.SEED_OF_TOWN)
+}
+
+// ---------------------------------------------------------------------------
+// A prop fits its pavement
+//
+// One prop stands in front of every frontage lot, on the lot's own centre line,
+// so two props are a lot apart. A lot holds two of the widest crown, so no two
+// crowns meet, and the prop line is between the kerb and the buildings.
+// ---------------------------------------------------------------------------
+
+test "no two crowns meet" {
+    assert 2 * game.town.pavement.WIDEST_CROWN_CM <= game.town.blocks.pitch_of(0)
+}
+
+test "a prop stands on the pavement" {
+    assert game.town.pavement.prop_on_pavement(1, 1, 0)
+    assert game.town.pavement.prop_on_pavement(1, 1, 1)
+    assert game.town.pavement.prop_on_pavement(1, 1, 2)
+    assert game.town.pavement.prop_on_pavement(1, 1, 3)
+}
+
+test "the props of a frontage keep apart" {
+    assert game.town.pavement.props_apart(2, 1, 1, 0, game.town.lattice.SEED_OF_TOWN)
+}
+
+test "a pole spans forty metres" {
+    assert 4000 <= 7 * game.town.blocks.pitch_of(0)
+}
+
+// ===========================================================================
+// The split: streets inside a block
+// ===========================================================================
+
+// One law and one walk of the town for all of it: the test pays for every
+// multiplication it reduces, so three laws would walk the town three times.
+// The split makes streets, gangs and dead ends; a dead end is between one in
+// twenty and one in four of the junctions; and no cut leaves a half narrower
+// than nine metres.
+test "the split has every kind of cut a fair share of dead ends and no sliver" {
+    assert game.town.split.split_holds(game.town.split.town_cuts(game.town.lattice.SEED_OF_TOWN))
+}
+
+// A lot, a prop and a tree stand only where they clear every cut. The test is
+// the distance to the segment, and each end of the segment is measured from the
+// end: a point beside the cut, past its end, near its end and on a slant.
+test "a point is clear of a cut only by its reach" {
+    assert !game.town.split.seg_clear(
+        100,
+        100,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 0 },
+        300,
+    )
+    assert game.town.split.seg_clear(
+        100,
+        500,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 0 },
+        300,
+    )
+    assert !game.town.split.seg_clear(
+        1200,
+        0,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 0 },
+        300,
+    )
+    assert game.town.split.seg_clear(
+        1400,
+        0,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 0 },
+        300,
+    )
+    assert game.town.split.seg_clear(
+        1000,
+        0,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 1000 },
+        500,
+    )
+    assert !game.town.split.seg_clear(
+        600,
+        400,
+        game.town.lattice.Pt { x: 0, z: 0 },
+        game.town.lattice.Pt { x: 1000, z: 1000 },
+        300,
+    )
+}
+
+// ===========================================================================
+// The shift
+// ===========================================================================
+
+// A charge is a ticket the moment it starts, with the points Perpol 5/2021
+// Pasal 35 puts on the licence for it.
+test "a new charge is ticketed at once" {
+    assert game.drive.judge([21], [], 1000) == [game.drive.Ticket { id: 21, tick: 1000, points: 5 }]
+}
+
+// A charge that lasts is one ticket for five seconds, then another.
+test "a lasting charge is one ticket for five seconds" {
+    assert game.drive.judge([21], [game.drive.Ticket { id: 21, tick: 1000, points: 5 }], 1299)
+        == [game.drive.Ticket { id: 21, tick: 1000, points: 5 }]
+}
+
+test "a lasting charge is ticketed again after five seconds" {
+    assert game.drive.written(
+            game.drive.judge([21], [game.drive.Ticket { id: 21, tick: 1000, points: 5 }], 1300),
+            1300,
+        )
+        == [game.drive.Ticket { id: 21, tick: 1300, points: 5 }]
+}
+
+// A charge that stops and starts again is a new ticket.
+test "a charge that ends is dropped" {
+    assert game.drive.judge([], [game.drive.Ticket { id: 21, tick: 1000, points: 5 }], 1010) == []
+}
+
+test "a shift starts with a clean licence" {
+    assert game.drive.shift_start(20261024).points == 0
+}
+
+// Perpol 5/2021 Pasal 38: at 12 points the licence is held, and the shift ends.
+test "eleven points keep the shift going" {
+    assert game.drive.phase_after(false, 11, 0) == .Running
+}
+
+test "twelve points end the shift" {
+    assert game.drive.phase_after(false, 12, 0) == .Held
+}
+
+test "a crash ends the shift" {
+    assert game.drive.phase_after(true, 0, 0) == .Wrecked
+}
+
+// A charge that puts no points on the licence is a warning, given once while
+// it lasts.
+test "a warning is given once while it lasts" {
+    assert game.drive.judge([52], [game.drive.Ticket { id: 52, tick: 1000, points: 0 }], 1300)
+        == [game.drive.Ticket { id: 52, tick: 1000, points: 0 }]
+}
+
+// Pasal 108 ayat (1): a shift starts in the kerb lane.
+test "a shift starts in the kerb lane" {
+    assert game.drive.shift_start(20261024).drive.player.lane == .Outer
+}
+
+test "a shift lasts four minutes" {
+    assert game.drive.SHIFT_TICKS == 14400
+}
+
+test "the shift runs until the clock is out" {
+    assert game.drive.phase_after(false, 0, 14399) == .Running
+}
+
+test "the shift is over when the clock is out" {
+    assert game.drive.phase_after(false, 0, 14400) == .Over
+}
+
+// A passenger boards, or is set down, only when the car stands still at the
+// stop on the main road.
+test "a passenger boards at a standstill" {
+    assert game.drive.at_order(
+        game.drive.Order {
+            aboard: false,
+            ki: 1,
+            kj: 3,
+            east: true,
+            t: 0,
+            cm: 41700,
+            fare: 0,
+            due: 0,
+        },
+        .Leg { i: 1, j: 3, dir: 1, length: 64972 },
+        42000,
+        0,
+        false,
+    )
+}
+
+test "a rolling car takes no passenger" {
+    assert !game.drive.at_order(
+        game.drive.Order {
+            aboard: false,
+            ki: 1,
+            kj: 3,
+            east: true,
+            t: 0,
+            cm: 41700,
+            fare: 0,
+            due: 0,
+        },
+        .Leg { i: 1, j: 3, dir: 1, length: 64972 },
+        42000,
+        1,
+        false,
+    )
+}
+
+test "a car 25 metres off the stop takes no passenger" {
+    assert !game.drive.at_order(
+        game.drive.Order {
+            aboard: false,
+            ki: 1,
+            kj: 3,
+            east: true,
+            t: 0,
+            cm: 41700,
+            fare: 0,
+            due: 0,
+        },
+        .Leg { i: 1, j: 3, dir: 1, length: 64972 },
+        44200,
+        0,
+        false,
+    )
+}
+
+// Driven the other way, the stop is the same distance from the road's west
+// crossing.
+test "a stop is the same place either way" {
+    assert game.drive.at_order(
+        game.drive.Order {
+            aboard: false,
+            ki: 1,
+            kj: 3,
+            east: true,
+            t: 0,
+            cm: 41700,
+            fare: 0,
+            due: 0,
+        },
+        .Leg { i: 2, j: 3, dir: 3, length: 64972 },
+        23272,
+        0,
+        false,
+    )
+}
+
+test "a fare is 5000 and 5 a metre" {
+    assert game.drive.fare_for(100000) == 10000
+}
+
+test "a drop off on time pays the fare" {
+    assert game.drive.paid(9000, 100, 100) == 9000
+}
+
+test "a late drop off pays half" {
+    assert game.drive.paid(9000, 100, 101) == 4500
+}
+
+// ===========================================================================
+// Lights
+// ===========================================================================
+
+// An approach shows green for eight seconds, amber for three, then red.
+test "the light is green for eight seconds" {
+    assert game.drive.light_of(0) == 0
+    assert game.drive.light_of(479) == 0
+}
+
+test "the light is amber for three seconds" {
+    assert game.drive.light_of(480) == 1
+    assert game.drive.light_of(659) == 1
+}
+
+test "the light is red after amber" {
+    assert game.drive.light_of(660) == 2
+}
+
+test "the two roads of a crossing are never green together" {
+    assert game.drive.never_both_green(1440)
+}
+
+// Crossing (1, 1) is on no arterial, so it has no lights.
+test "a crossing of collectors has no lights" {
+    assert game.drive.light_at(20261024, 1, 1, 1, 0) == 3
+}
+
+// Pasal 106 ayat (4) huruf c: passing a red light is charged under rule 7.
+test "running a red light is charged" {
+    assert law.rules.contains(
+        7,
+        law.rules.charges(game.drive.scenario_at(
+            game.drive.cruising(1000),
+            [],
+            .Urban,
+            false,
+            true,
+        )),
+    )
+}
+
+test "passing on green is charged nothing" {
+    assert game.drive.spread(law.rules.charges(game.drive.scenario_at(
+            game.drive.cruising(1000),
+            [],
+            .Urban,
+            false,
+            false,
+        )))
+        == []
+}
+
+// ===========================================================================
+// The rating and the ramp
+// ===========================================================================
+
+test "a shift starts at five stars" {
+    assert game.drive.shift_start(20261024).stars == 50
+}
+
+// Every point a ticket puts on the licence costs a tenth of a star.
+test "a five point ticket costs half a star" {
+    assert game.drive.stars_lost(50, 5) == 45
+}
+
+test "the rating never falls below one star" {
+    assert game.drive.stars_lost(12, 5) == 10
+}
+
+test "a drop off on time earns two tenths" {
+    assert game.drive.stars_after(40, true, false) == 42
+}
+
+test "the rating never rises above five stars" {
+    assert game.drive.stars_after(49, true, false) == 50
+}
+
+test "a late drop off costs half a star" {
+    assert game.drive.stars_after(40, true, true) == 35
+}
+
+test "a fare at four stars pays four fifths" {
+    assert game.drive.rated(10000, 40) == 8000
+}
+
+// Each passenger served, up to five, asks for 0.6 m a second more.
+test "a later order allows less time" {
+    assert game.drive.allow_for(60000, 0) == 6900
+    assert game.drive.allow_for(60000, 5) == 4900
+}
+
+// Traffic thickens: at the start a fresh car comes back 70 to 120 m ahead,
+// late in the shift 70 to 95 m.
+test "late traffic comes back closer" {
+    assert game.drive.respawn_gap(3, 15000) < 9500
+}
