@@ -1,0 +1,168 @@
+// A model: what stands on a lot, a pavement or a road.
+//
+// Buildings and people face +x, vehicles -z. Its shapes are merged into one
+// mesh for each material, because draw calls, not triangles, are what a busy
+// street costs. A wheel stays its own mesh, so the page can turn it.
+namespace draw.model
+
+@derive(Copy, wire.Wire)
+pub struct Vertex { x: f32, y: f32, z: f32 }
+
+@derive(Copy, wire.Wire)
+pub struct Spot { u: f32, v: f32 }
+
+/// Triangles of one paint, three corners each. `spots` places a board's
+/// picture, and is empty on every other mesh. `normals` is empty where every
+/// triangle faces up.
+@derive(wire.Wire)
+pub struct Mesh { paint: Paint, at: Vec<Vertex>, normals: Vec<Vertex>, spots: Vec<Spot> }
+
+/// `mesh` turns about its x axis at `at`; `yaw` turns that axis first.
+@derive(wire.Wire)
+pub struct Wheel { mesh: Mesh, at: Vertex, yaw: f32 }
+
+pub struct Part { material: Material, corners: Vec<Corner> }
+
+pub struct Rim { radius: f64, width: f64, sides: u32, material: Material, at: [f64; 3], yaw: f64 }
+
+pub struct Model { parts: Vec<Part>, rims: Vec<Rim> }
+
+pub fn Model.new() -> Model { Model { parts: [], rims: [] } }
+
+pub fn Model.put(mut g: Model, material: Material, place: Place, shape: [Corner]) {
+    let k: u64 = 0
+    while k < g.parts.len() && g.parts[k].material != material { k += 1 }
+    if k == g.parts.len() { g.parts.push(Part { material: material.clone(), corners: [] }) }
+    for c in shape { g.parts[k].corners.push(place.put(c)) }
+}
+
+/// A box of `size` with its middle at `at`.
+pub fn Model.piece(mut g: Model, size: [f64; 3], material: Material, p: [f64; 3]) {
+    g.put(material, at(p), box(size[0], size[1], size[2]))
+}
+
+/// A box in a turned place.
+pub fn Model.slab(mut g: Model, size: [f64; 3], material: Material, place: Place) {
+    g.put(material, place, box(size[0], size[1], size[2]))
+}
+
+/// An upright cylinder, or a cone when the radii differ, with its middle at `p`.
+pub fn Model.cyl(
+    mut g: Model,
+    top: f64,
+    bottom: f64,
+    height: f64,
+    material: Material,
+    p: [f64; 3],
+    sides: u32,
+) {
+    g.rod(top, bottom, height, material, at(p), sides)
+}
+
+/// A cylinder in a turned place.
+pub fn Model.rod(
+    mut g: Model,
+    top: f64,
+    bottom: f64,
+    height: f64,
+    material: Material,
+    place: Place,
+    sides: u32,
+) {
+    g.put(material, place, drum(top, bottom, height, sides, std.f64.TAU))
+}
+
+pub fn Model.ball(mut g: Model, radius: f64, material: Material, p: [f64; 3]) {
+    g.put(material, at(p), faceted_ball(radius))
+}
+
+/// A ball pressed or stretched along the axes.
+pub fn Model.lump(
+    mut g: Model,
+    radius: f64,
+    material: Material,
+    p: [f64; 3],
+    by: [f64; 3],
+) {
+    g.put(material, at(p).scaled(by), faceted_ball(radius))
+}
+
+pub fn Model.head(mut g: Model, radius: f64, material: Material, p: [f64; 3]) {
+    g.put(material, at(p), smooth_ball(radius))
+}
+
+pub fn Model.dome(mut g: Model, radius: f64, material: Material, p: [f64; 3]) {
+    g.put(material, at(p), half_ball(radius))
+}
+
+pub fn Model.roof(
+    mut g: Model,
+    depth: f64,
+    width: f64,
+    height: f64,
+    hipped: bool,
+    material: Material,
+    p: [f64; 3],
+) {
+    g.put(material, at(p), pitched(depth, width, height, hipped))
+}
+
+/// A wheel, `yaw` turning it from its place across the model.
+pub fn Model.wheel(mut g: Model, radius: f64, width: f64, at: [f64; 3], yaw: f64) {
+    g.rims.push(Rim { radius, width, sides: 10, material: .Rubber, at, yaw })
+}
+
+/// A thin box from one point to another: wires, rails, bunting strings.
+pub fn Model.span(mut g: Model, from: Vec3, to: Vec3, thickness: f64, material: Material) {
+    let way = to.minus(from)
+    let place = facing(from.plus(way.times(0.5)), way)
+    g.slab([thickness, thickness, way.length()], material, place)
+}
+
+// ===========================================================================
+// For the page
+// ===========================================================================
+
+@derive(wire.Wire)
+pub struct Built { meshes: Vec<Mesh>, wheels: Vec<Wheel> }
+
+priv fn vertex(v: Vec3) -> Vertex { Vertex { x: v.x.to_f32(), y: v.y.to_f32(), z: v.z.to_f32() } }
+
+priv fn mesh(material: Material, corners: [Corner]) -> Mesh {
+    let out = Mesh { paint: paint(material), at: [], normals: [], spots: [] }
+    for c in corners {
+        out.at.push(vertex(c.p))
+        out.normals.push(vertex(c.n))
+        if material is .Board(_) { out.spots.push(Spot { u: c.u.to_f32(), v: c.v.to_f32() }) }
+    }
+    out
+}
+
+pub fn Model.built(g: Model) -> Built {
+    let meshes: Vec<Mesh> = []
+    for part in g.parts { meshes.push(mesh(part.material, part.corners)) }
+    let wheels: Vec<Wheel> = []
+    for rim in g.rims {
+        let axle = at([0.0, 0.0, 0.0]).about_z(std.f64.PI / 2.0)
+        let corners: Vec<Corner> = []
+        for c in drum(rim.radius, rim.radius, rim.width, rim.sides, std.f64.TAU) { corners.push(axle.put(c)) }
+        let hub = vec(rim.at[0], rim.at[1], rim.at[2])
+        wheels.push(Wheel { mesh: mesh(rim.material, corners), at: vertex(hub), yaw: rim.yaw.to_f32() })
+    }
+    Built { meshes, wheels }
+}
+
+/// The part of x after the point, for x at or above zero.
+pub fn frac(x: f64) -> f64 { x % 1.0 }
+
+/// A roll as a whole number, for x at or above zero.
+pub fn whole(x: f64) -> u32 { x.floor().to_u32() }
+
+/// `x` kept between `lo` and `hi`.
+pub fn within(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+pub fn least(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+pub fn most(a: f64, b: f64) -> f64 { if a < b { b } else { a } }
+
+pub fn split(p: [f64; 3]) -> (f64, f64, f64) { (p[0], p[1], p[2]) }

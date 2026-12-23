@@ -1,0 +1,295 @@
+// The shapes every model is put together from, as triangles about the origin.
+//
+// Metres, y up. A corner carries its normal, so a face is flat when its three
+// corners agree and round when they do not. Sums are in f64, and only the
+// corners the page gets are rounded to f32.
+namespace draw.model
+
+@derive(Copy, Eq)
+pub struct Vec3 { x: f64, y: f64, z: f64 }
+
+pub fn vec(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
+
+pub fn Vec3.plus(a: Vec3, b: Vec3) -> Vec3 { vec(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn Vec3.minus(a: Vec3, b: Vec3) -> Vec3 { vec(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn Vec3.times(a: Vec3, s: f64) -> Vec3 { vec(a.x * s, a.y * s, a.z * s) }
+
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn Vec3.length(a: Vec3) -> f64 { (a.x * a.x + a.y * a.y + a.z * a.z).sqrt() }
+
+/// The unit vector, and zero for zero.
+pub fn Vec3.unit(a: Vec3) -> Vec3 {
+    let l = a.length()
+    if l == 0.0 { a } else { a.times(1.0 / l) }
+}
+
+// ===========================================================================
+// Places
+// ===========================================================================
+
+/// Where a shape goes: scaled, turned so its axes lie along x, y and z, and
+/// moved.
+@derive(Copy)
+pub struct Place { x: Vec3, y: Vec3, z: Vec3, size: Vec3, at: Vec3 }
+
+pub fn at(p: [f64; 3]) -> Place {
+    Place {
+        x: vec(1.0, 0.0, 0.0),
+        y: vec(0.0, 1.0, 0.0),
+        z: vec(0.0, 0.0, 1.0),
+        size: vec(1.0, 1.0, 1.0),
+        at: vec(p[0], p[1], p[2]),
+    }
+}
+
+/// A direction of the shape, in the model.
+pub fn Place.turn(p: Place, v: Vec3) -> Vec3 { p.x.times(v.x).plus(p.y.times(v.y)).plus(p.z.times(v.z)) }
+
+/// Turned about its own x axis, radians. Turns apply from the last to the
+/// first, each about the axes the ones before it left.
+pub fn Place.about_x(p: Place, a: f64) -> Place {
+    let c = std.f64.cos(a)
+    let s = std.f64.sin(a)
+    Place { y: p.turn(vec(0.0, c, s)), z: p.turn(vec(0.0, -s, c)), ..p }
+}
+
+pub fn Place.about_y(p: Place, a: f64) -> Place {
+    let c = std.f64.cos(a)
+    let s = std.f64.sin(a)
+    Place { x: p.turn(vec(c, 0.0, -s)), z: p.turn(vec(s, 0.0, c)), ..p }
+}
+
+pub fn Place.about_z(p: Place, a: f64) -> Place {
+    let c = std.f64.cos(a)
+    let s = std.f64.sin(a)
+    Place { x: p.turn(vec(c, s, 0.0)), y: p.turn(vec(-s, c, 0.0)), ..p }
+}
+
+pub fn Place.scaled(p: Place, by: [f64; 3]) -> Place { Place { size: vec(by[0], by[1], by[2]), ..p } }
+
+/// Moved along its own z axis.
+pub fn Place.forward(p: Place, d: f64) -> Place { Place { at: p.at.plus(p.z.times(d)), ..p } }
+
+/// At `from`, its z axis along `way` and its x axis level.
+pub fn facing(from: Vec3, way: Vec3) -> Place {
+    let z = way.unit()
+    let x = vec(0.0, 1.0, 0.0).cross(z).unit()
+    Place { x, y: z.cross(x), z, size: vec(1.0, 1.0, 1.0), at: from }
+}
+
+// ===========================================================================
+// Shapes
+// ===========================================================================
+
+/// (u, v) is the corner's place on a board's picture.
+@derive(Copy)
+pub struct Corner { p: Vec3, n: Vec3, u: f64, v: f64 }
+
+pub fn Place.put(place: Place, c: Corner) -> Corner {
+    let s = place.size
+    Corner {
+        p: place.at.plus(place.turn(vec(c.p.x * s.x, c.p.y * s.y, c.p.z * s.z))),
+        n: place.turn(vec(c.n.x / s.x, c.n.y / s.y, c.n.z / s.z)).unit(),
+        ..c
+    }
+}
+
+priv fn round(p: Vec3, n: Vec3) -> Corner { Corner { p, n, u: 0.0, v: 0.0 } }
+
+/// Flat triangles, a fan about the first point of a face. A fan's triangle with
+/// no area is left out.
+priv fn lay_flat(mut out: Vec<Corner>, face: [Vec3]) {
+    for k in 2..face.len() {
+        let n = face[k - 1].minus(face[0]).cross(face[k].minus(face[0]))
+        if n.length() < 0.000000001 { continue }
+        for p in [face[0], face[k - 1], face[k]] { out.push(round(p, n.unit())) }
+    }
+}
+
+/// The two triangles of a quad: a and d on one edge, b and c on the next.
+priv fn lay_quad(mut out: Vec<Corner>, a: Corner, b: Corner, c: Corner, d: Corner) {
+    for corner in [a, b, d, b, c, d] { out.push(corner) }
+}
+
+pub fn box(width: f64, height: f64, depth: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    let h = vec(width / 2.0, height / 2.0, depth / 2.0)
+    // Each face by the way it looks, and the ways its picture runs: right and down.
+    let faces = [
+        (vec(1.0, 0.0, 0.0), vec(0.0, 0.0, -1.0), vec(0.0, -1.0, 0.0)),
+        (vec(-1.0, 0.0, 0.0), vec(0.0, 0.0, 1.0), vec(0.0, -1.0, 0.0)),
+        (vec(0.0, 1.0, 0.0), vec(1.0, 0.0, 0.0), vec(0.0, 0.0, 1.0)),
+        (vec(0.0, -1.0, 0.0), vec(1.0, 0.0, 0.0), vec(0.0, 0.0, -1.0)),
+        (vec(0.0, 0.0, 1.0), vec(1.0, 0.0, 0.0), vec(0.0, -1.0, 0.0)),
+        (vec(0.0, 0.0, -1.0), vec(-1.0, 0.0, 0.0), vec(0.0, -1.0, 0.0)),
+    ]
+    for (n, right, down) in faces {
+        let corners: Vec<Corner> = []
+        let spots: [(f64, f64); 4] = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
+        for (u, v) in spots {
+            let q = n.plus(right.times(u * 2.0 - 1.0)).plus(down.times(v * 2.0 - 1.0))
+            corners.push(Corner { p: vec(q.x * h.x, q.y * h.y, q.z * h.z), n, u, v: 1.0 - v })
+        }
+        lay_quad(mut out, corners[0], corners[1], corners[2], corners[3])
+    }
+    out
+}
+
+/// An upright drum, or a cone when the radii differ, `sides` faces round. An
+/// `arc` under a full turn leaves the rest open, as a vault.
+pub fn drum(top: f64, bottom: f64, height: f64, sides: u32, arc: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    let h = height / 2.0
+    let slope = (bottom - top) / height
+    for k in 0..sides {
+        let a = k.to_f64() / sides.to_f64() * arc
+        let b = (k + 1).to_f64() / sides.to_f64() * arc
+        let wa = vec(std.f64.sin(a), 0.0, std.f64.cos(a))
+        let wb = vec(std.f64.sin(b), 0.0, std.f64.cos(b))
+        let na = Vec3 { y: slope, ..wa }.unit()
+        let nb = Vec3 { y: slope, ..wb }.unit()
+        let ta = round(wa.times(top).plus(vec(0.0, h, 0.0)), na)
+        let tb = round(wb.times(top).plus(vec(0.0, h, 0.0)), nb)
+        let ba = round(wa.times(bottom).plus(vec(0.0, -h, 0.0)), na)
+        let bb = round(wb.times(bottom).plus(vec(0.0, -h, 0.0)), nb)
+        if top > 0.0 {
+            for c in [ta, ba, tb] { out.push(c) }
+            lay_flat(mut out, [ta.p, tb.p, vec(0.0, h, 0.0)])
+        }
+        if bottom > 0.0 {
+            for c in [ba, bb, tb] { out.push(c) }
+            lay_flat(mut out, [bb.p, ba.p, vec(0.0, -h, 0.0)])
+        }
+    }
+    out
+}
+
+const GOLDEN: f64 = 1.618033988749895
+const ICO: [[f64; 3]; 12] = [
+    [-1.0, GOLDEN, 0.0],
+    [1.0, GOLDEN, 0.0],
+    [-1.0, -GOLDEN, 0.0],
+    [1.0, -GOLDEN, 0.0],
+    [0.0, -1.0, GOLDEN],
+    [0.0, 1.0, GOLDEN],
+    [0.0, -1.0, -GOLDEN],
+    [0.0, 1.0, -GOLDEN],
+    [GOLDEN, 0.0, -1.0],
+    [GOLDEN, 0.0, 1.0],
+    [-GOLDEN, 0.0, -1.0],
+    [-GOLDEN, 0.0, 1.0],
+]
+const ICO_FACES: [[u32; 3]; 20] = [
+    [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+    [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+    [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+]
+
+priv fn ico(n: u32) -> Vec3 { vec(ICO[n][0], ICO[n][1], ICO[n][2]).unit() }
+
+/// A low-poly ball of 20 flat faces: canopies, lumps, fruit.
+pub fn faceted_ball(radius: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    for f in ICO_FACES {
+        lay_flat(mut out, [ico(f[0]).times(radius), ico(f[1]).times(radius), ico(f[2]).times(radius)])
+    }
+    out
+}
+
+/// A smooth ball of 80 faces: heads and helmets.
+pub fn smooth_ball(radius: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    for f in ICO_FACES {
+        let a = ico(f[0])
+        let b = ico(f[1])
+        let c = ico(f[2])
+        let ab = a.plus(b).unit()
+        let bc = b.plus(c).unit()
+        let ca = c.plus(a).unit()
+        for n in [ab, ca, a, b, bc, ab, ab, bc, ca, bc, c, ca] { out.push(round(n.times(radius), n)) }
+    }
+    out
+}
+
+/// The dome's corner `k` twelfths round, `level` sixths of the way down.
+priv fn on_dome(radius: f64, level: u32, k: u32) -> Corner {
+    let down = level.to_f64() / 6.0 * (std.f64.PI / 2.0)
+    let turn = k.to_f64() / 12.0 * std.f64.TAU
+    let r = std.f64.sin(down)
+    let n = vec(-r * std.f64.cos(turn), std.f64.cos(down), r * std.f64.sin(turn))
+    round(n.times(radius), n)
+}
+
+/// The upper half of a ball, sitting on y = 0: a mosque dome.
+pub fn half_ball(radius: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    for level: u32 in 0..6 {
+        for k: u32 in 0..12 {
+            let a = on_dome(radius, level, k + 1)
+            let b = on_dome(radius, level, k)
+            let c = on_dome(radius, level + 1, k)
+            let d = on_dome(radius, level + 1, k + 1)
+            if level != 0 {
+                for corner in [a, b, d] { out.push(corner) }
+            }
+            for corner in [b, c, d] { out.push(corner) }
+        }
+    }
+    out
+}
+
+/// The ring's corner at `u` radians along it and `v` about its rod.
+priv fn on_ring(radius: f64, tube: f64, u: f64, v: f64) -> Corner {
+    let way = vec(std.f64.cos(u), std.f64.sin(u), 0.0)
+    let n = way.times(std.f64.cos(v)).plus(vec(0.0, 0.0, std.f64.sin(v)))
+    round(way.times(radius).plus(n.times(tube)), n)
+}
+
+/// A bent rod in the xy plane, `arc` radians of a ring.
+pub fn ring(radius: f64, tube: f64, sides: u32, steps: u32, arc: f64) -> Vec<Corner> {
+    let out: Vec<Corner> = []
+    let bend = arc / steps.to_f64()
+    let turn = std.f64.TAU / sides.to_f64()
+    for j in 0..sides {
+        for i in 0..steps {
+            let u = i.to_f64() * bend
+            let v = j.to_f64() * turn
+            lay_quad(
+                mut out,
+                on_ring(radius, tube, u, v + turn),
+                on_ring(radius, tube, u, v),
+                on_ring(radius, tube, u + bend, v),
+                on_ring(radius, tube, u + bend, v + turn),
+            )
+        }
+    }
+    out
+}
+
+/// A pitched roof over a `depth` (x) by `width` (z) plan, `height` tall at the
+/// ridge, base at y = 0. Hipped (limasan) slopes on all four sides; otherwise a
+/// gable (kampung) with upright ends.
+pub fn pitched(depth: f64, width: f64, height: f64, hipped: bool) -> Vec<Corner> {
+    let hx = depth / 2.0
+    let hz = width / 2.0
+    let ridge = if !hipped { hz } else if hz > hx { hz - hx } else { 0.0 }
+    let a = vec(-hx, 0.0, -hz)
+    let b = vec(hx, 0.0, -hz)
+    let c = vec(hx, 0.0, hz)
+    let d = vec(-hx, 0.0, hz)
+    let r0 = vec(0.0, height, -ridge)
+    let r1 = vec(0.0, height, ridge)
+    let out: Vec<Corner> = []
+    lay_flat(mut out, [b, r0, r1, c])
+    lay_flat(mut out, [d, r1, r0, a])
+    lay_flat(mut out, [a, r0, b])
+    lay_flat(mut out, [c, r1, d])
+    lay_flat(mut out, [a, b, c, d])
+    out
+}

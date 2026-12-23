@@ -1,0 +1,279 @@
+// The catalogue: every model by name, in the rows the lab shows.
+namespace draw.model
+
+@derive(Copy, Eq, wire.Wire, std.Variants)
+pub enum Kind {
+    House
+    Petak
+    Kos
+    Filler
+    Ruko
+    Warung
+    Minimarket
+    Bengkel
+    Gudang
+    Rusun
+    Apartemen
+    Kantor
+    Mal
+    Sedan
+    Hatch
+    Taxi
+    Van
+    Bus
+    Truck
+    Masjid
+    MasjidJawa
+    Gereja
+    Klenteng
+    Pasar
+    Sekolah
+    Puskesmas
+    Spbu
+    Pendopo
+    PosRonda
+    Gapura
+    Tugu
+    Lapangan
+    Pejalan
+    Ibu
+    Pedagang
+    Anak
+    Angkot
+    Bajaj
+    Becak
+    Ojek
+    Pickup
+    Metromini
+    Motor
+    Gerobak
+    Cart
+    Tenda
+    Payung
+    Halte
+    Baliho
+    Umbul
+    Bunting
+    PowerPole
+    Lampu
+    LampuMerah
+    Rambu
+    Tong
+    Pot
+    Palm
+    Banana
+    Mangga
+    Beringin
+    Kamboja
+    Bambu
+    Pepaya
+    Flamboyan
+    Semak
+}
+
+/// What a model that fits its lot is asked to fill. A model with one length
+/// takes it as its width.
+@derive(Copy)
+pub struct Plot { width: f64, depth: f64 }
+
+/// The plot a kind takes when nobody asks for another.
+priv fn own_plot(kind: Kind, seed: f64) -> Plot {
+    match kind {
+        .House => Plot { width: 7.0 + seed * 4.0, depth: 9.0 + seed * 3.0 }
+        .Petak => Plot { width: 11.0, depth: 8.0 }
+        .Ruko => Plot { width: 4.5 + seed * 2.0, depth: 12.0 }
+        .Warung => Plot { width: 5.5, depth: 5.0 }
+        .Gapura => Plot { width: 6.0, depth: 0.0 }
+        .Bunting => Plot { width: 8.0, depth: 0.0 }
+        .Semak => Plot { width: 3.0, depth: 0.0 }
+        _ => Plot { width: 11.0, depth: 10.0 }
+    }
+}
+
+pub fn build(kind: Kind, seed: f64, asked: Option<Plot>) -> Model {
+    let plot = if asked is .Some(p) { p } else { own_plot(kind, seed) }
+    let width = plot.width
+    let depth = plot.depth
+    let colour = whole(seed * 97.0)
+    match kind {
+        .House => house(seed, width, depth)
+        .Petak => petak(seed, width, depth)
+        .Kos => kos(seed, width, depth)
+        .Filler => filler(seed, width, depth)
+        .Ruko => ruko(seed, width, depth)
+        .Warung => warung(seed, width, depth)
+        .Minimarket => minimarket(seed)
+        .Bengkel => bengkel(seed)
+        .Gudang => gudang(seed)
+        .Rusun => rusun(seed)
+        .Apartemen => apartemen(seed)
+        .Kantor => kantor(seed)
+        .Mal => mal(seed)
+        .Sedan => traffic_car(.Sedan, colour)
+        .Hatch => traffic_car(.Hatch, colour)
+        .Taxi => traffic_car(.Taxi, colour)
+        .Van => traffic_car(.Van, colour)
+        .Bus => traffic_car(.Bus, colour)
+        .Truck => traffic_car(.Truck, colour)
+        .Masjid => masjid(seed)
+        .MasjidJawa => masjid_jawa(seed)
+        .Gereja => gereja(seed)
+        .Klenteng => klenteng(seed)
+        .Pasar => pasar(seed)
+        .Sekolah => sekolah(seed)
+        .Puskesmas => puskesmas()
+        .Spbu => spbu()
+        .Pendopo => pendopo(seed)
+        .PosRonda => pos_ronda(seed)
+        .Gapura => gapura(seed, width)
+        .Tugu => tugu()
+        .Lapangan => lapangan()
+        .Pejalan => pejalan(seed)
+        .Ibu => ibu(seed)
+        .Pedagang => pedagang(seed)
+        .Anak => anak(seed)
+        .Angkot => angkot(seed)
+        .Bajaj => bajaj(seed)
+        .Becak => becak(seed)
+        .Ojek => ojek(seed)
+        .Pickup => pickup(seed)
+        .Metromini => metromini(seed)
+        .Motor => motorbike(seed)
+        .Gerobak => gerobak(seed)
+        .Cart => cart(seed)
+        .Tenda => tenda(seed)
+        .Payung => payung(seed)
+        .Halte => halte(seed)
+        .Baliho => baliho(seed)
+        .Umbul => umbul(seed)
+        .Bunting => bunting(width)
+        .PowerPole => power_pole()
+        .Lampu => lampu()
+        .LampuMerah => lampu_merah(seed)
+        .Rambu => rambu(seed)
+        .Tong => tong(seed)
+        .Pot => pot(seed)
+        .Palm => palm(seed)
+        .Banana => banana(seed)
+        .Mangga => mangga(seed)
+        .Beringin => beringin(seed)
+        .Kamboja => kamboja(seed)
+        .Bambu => bambu(seed)
+        .Pepaya => pepaya(seed)
+        .Flamboyan => flamboyan(seed)
+        .Semak => semak(seed, width)
+    }
+}
+
+@derive(wire.Wire)
+pub struct Entry { name: str, kind: Kind }
+
+@derive(wire.Wire)
+pub struct Shelf { title: str, models: Vec<Entry> }
+
+priv fn shelf(title: str, models: [(str, Kind)]) -> Shelf {
+    let row = Shelf { title: title.clone(), models: [] }
+    for (name, kind) in models { row.models.push(Entry { name: name.clone(), kind }) }
+    row
+}
+
+pub fn shelves() -> Vec<Shelf> {
+    [
+        shelf(
+            "Homes and shops",
+            [
+                ("Rumah", .House),
+                ("Rumah petak", .Petak),
+                ("Kos", .Kos),
+                ("Pengisi", .Filler),
+                ("Ruko", .Ruko),
+                ("Warung", .Warung),
+                ("Minimarket", .Minimarket),
+                ("Bengkel", .Bengkel),
+                ("Gudang", .Gudang),
+                ("Rusun", .Rusun),
+                ("Apartemen", .Apartemen),
+                ("Kantor", .Kantor),
+                ("Mal", .Mal),
+            ],
+        ),
+        shelf(
+            "Cars",
+            [
+                ("Sedan", .Sedan),
+                ("Hatch", .Hatch),
+                ("Taxi", .Taxi),
+                ("Van", .Van),
+                ("Bus", .Bus),
+                ("Truck", .Truck),
+            ],
+        ),
+        shelf(
+            "Landmarks",
+            [
+                ("Masjid", .Masjid),
+                ("Masjid Jawa", .MasjidJawa),
+                ("Gereja", .Gereja),
+                ("Klenteng", .Klenteng),
+                ("Pasar", .Pasar),
+                ("Sekolah", .Sekolah),
+                ("Puskesmas", .Puskesmas),
+                ("SPBU", .Spbu),
+                ("Pendopo", .Pendopo),
+                ("Pos ronda", .PosRonda),
+                ("Gapura", .Gapura),
+                ("Tugu", .Tugu),
+                ("Lapangan", .Lapangan),
+            ],
+        ),
+        shelf(
+            "People",
+            [("Pejalan", .Pejalan), ("Ibu", .Ibu), ("Pedagang", .Pedagang), ("Anak", .Anak)],
+        ),
+        shelf(
+            "Rides",
+            [
+                ("Angkot", .Angkot),
+                ("Bajaj", .Bajaj),
+                ("Becak", .Becak),
+                ("Ojek", .Ojek),
+                ("Pickup", .Pickup),
+                ("Metromini", .Metromini),
+            ],
+        ),
+        shelf(
+            "Street",
+            [
+                ("Motor", .Motor),
+                ("Gerobak", .Gerobak),
+                ("Cart", .Cart),
+                ("Tenda", .Tenda),
+                ("Payung", .Payung),
+                ("Halte", .Halte),
+                ("Baliho", .Baliho),
+                ("Umbul-umbul", .Umbul),
+                ("Bendera", .Bunting),
+                ("Power pole", .PowerPole),
+                ("Lampu", .Lampu),
+                ("Lampu merah", .LampuMerah),
+                ("Rambu", .Rambu),
+                ("Tong", .Tong),
+                ("Pot", .Pot),
+            ],
+        ),
+        shelf(
+            "Trees",
+            [
+                ("Kelapa", .Palm),
+                ("Pisang", .Banana),
+                ("Mangga", .Mangga),
+                ("Beringin", .Beringin),
+                ("Kamboja", .Kamboja),
+                ("Bambu", .Bambu),
+                ("Pepaya", .Pepaya),
+                ("Flamboyan", .Flamboyan),
+                ("Semak", .Semak),
+            ],
+        ),
+    ]
+}

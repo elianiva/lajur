@@ -112,8 +112,8 @@ Speed, lanes, lane changes, the gap to the car ahead and the verdict belong to
 `blood/game/drive.blood`. The town's lattice and what stands on it are
 `blood/game/town/`, six layers that each import only the ones beneath them.
 `blood/page.blood` and `blood/page/town.blood` are the functions the page calls.
-The TypeScript in `web/src/` reads the result, builds the cars, buildings and
-trees, and draws it all with three.js.
+`blood/draw/model/` builds every building, tree, vehicle and person. The
+TypeScript in `web/src/` reads the result and draws it with three.js.
 
 A crash ends the run: the panel lists each rule broken with its article and its
 fine, or says that no article was broken.

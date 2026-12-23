@@ -3,7 +3,7 @@ import { model, text, words, type Words } from "./wasm.ts";
 const LANES = ["Inner", "Outer"] as const;
 const SIGNALS = ["Off", "ToLeft", "ToRight"] as const;
 const PHASES = ["Running", "Over", "Held", "Wrecked"] as const;
-const BODIES = ["Sedan", "Hatch", "Taxi", "Van", "Bus", "Truck", "Bike"] as const;
+export const BODIES = ["Sedan", "Hatch", "Taxi", "Van", "Bus", "Truck", "Bike"] as const;
 
 export type Body = (typeof BODIES)[number];
 
@@ -230,9 +230,4 @@ export function fine(id: number): number {
 
 export function points(id: number): number {
   return model.rule_points(id) >>> 0;
-}
-
-/** The model's collision envelope, in metres, so meshes match it. */
-export function bodyLength(body: Body): number {
-  return model.body_length(BODIES.indexOf(body)) / 100;
 }

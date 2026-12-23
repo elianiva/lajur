@@ -36,7 +36,7 @@ pub struct Tree {
 @derive(wire.Wire)
 pub struct Drawn {
     corner: game.world.Pt,
-    ground: Vec<draw.ground.Mesh>,
+    ground: Vec<draw.model.Mesh>,
     lots: Vec<Lot>,
     courts: Vec<Court>,
     trees: Vec<Tree>,
@@ -46,7 +46,7 @@ pub struct Drawn {
 // Ground
 // ===========================================================================
 
-priv fn land_material(land: game.world.Land) -> draw.ground.Material {
+priv fn land_material(land: game.world.Land) -> draw.model.Material {
     match land {
         .Sawah => .Field
         .Kebun => .Ground
@@ -55,7 +55,7 @@ priv fn land_material(land: game.world.Land) -> draw.ground.Material {
     }
 }
 
-priv fn court_material(usage: game.parcels.CourtUse) -> draw.ground.Material {
+priv fn court_material(usage: game.parcels.CourtUse) -> draw.model.Material {
     match usage {
         .Alun => .Walk
         .Lapangan => .Grass
@@ -75,7 +75,7 @@ priv fn locals(corner: game.world.Pt, pts: [game.world.Pt]) -> Vec<game.parcels.
 }
 
 priv fn draw.ground.Ground.road(mut g: draw.ground.Ground, kind: u32, pts: [game.parcels.Point]) {
-    let material: draw.ground.Material = if kind == 3 { .Lane } else { .Asphalt }
+    let material: draw.model.Material = if kind == 3 { .Lane } else { .Asphalt }
     g.ribbon(material, road_y(kind), pts, game.parcels.road_half(kind))
 }
 
@@ -103,9 +103,9 @@ priv fn ground_of(
     j: u32,
     cell: game.world.Cell,
     courts: [game.parcels.Court],
-) -> Vec<draw.ground.Mesh> {
+) -> Vec<draw.model.Mesh> {
     let corner = cell.f.a
-    let g = draw.ground.Ground { meshes: [] }
+    let g = draw.ground.Ground { patches: [] }
     for b in cell.blocks {
         g.area(
             land_material(b.fill.land),
@@ -132,7 +132,7 @@ priv fn ground_of(
         let pts = locals(corner, game.world.road_pts(seed, ni, nj, east))
         g.road(game.world.road_code(ni, nj, east), pts)
     }
-    g.meshes
+    g.meshes()
 }
 
 // ===========================================================================

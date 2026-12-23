@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import type { Shelf } from "../assets/kit.ts";
+import { shelves } from "../assets/models.ts";
 import { Ink, light, lookByKey, looks, restyle, type Look } from "../render/look.ts";
 import { initialState, nprState, query, share } from "./npr.ts";
 import { shelfView } from "./shelf.ts";
@@ -10,11 +10,6 @@ import { showroomView } from "./showroom.ts";
 import { worldView } from "./world-view.ts";
 import type { View } from "./view.ts";
 import "./lab.css";
-
-// Every file in src/assets that exports a `shelf` gets a row. Add a file,
-// export a shelf, and it is here on the next reload.
-const modules = import.meta.glob<{ shelf?: Shelf }>("../assets/*.ts", { eager: true });
-const shelves = Object.values(modules).flatMap((module) => (module.shelf ? [module.shelf] : []));
 
 const stage = document.querySelector<HTMLDivElement>("#stage")!;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -114,6 +109,7 @@ document.body.append(panel.element);
 function teardown(group: THREE.Object3D): void {
   group.traverse((node) => {
     if (node instanceof CSS2DObject) node.element.remove();
+    else if (node instanceof THREE.Mesh) node.geometry.dispose();
   });
   scene.remove(group);
 }

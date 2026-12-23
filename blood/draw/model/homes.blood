@@ -1,0 +1,428 @@
+// Homes and shops. The street side is at x = depth / 2, and the width runs
+// along z.
+namespace draw.model
+
+const SHOP_WORDS: [str; 16] = [
+    "TOKO",
+    "APOTEK",
+    "BAKSO",
+    "SALON",
+    "FOTOKOPI",
+    "PULSA",
+    "SOTO",
+    "KOPI",
+    "MIE AYAM",
+    "LAUNDRY",
+    "ES TEH",
+    "SEMBAKO",
+    "BENGKEL",
+    "MARTABAK",
+    "BATIK",
+    "EMAS",
+]
+
+/// A shop's own board: a sign colour or navy, with dark ink on the yellow one.
+priv fn shop_sign(seed: f64) -> Material {
+    let n = pick_at(SIGNS.len() + 1, seed, 7.0)
+    let ground = if n < SIGNS.len() { SIGNS[n] } else { NAVY }
+    board_in(pick(SHOP_WORDS, seed, 3.0), ground, if ground == 0xf4b42e { NAVY } else { CREAM })
+}
+
+/// A row of window panes, `size` wide and high, across the front at one floor.
+priv fn Model.panes(
+    mut g: Model,
+    x: f64,
+    y: f64,
+    width: f64,
+    count: u32,
+    size: [f64; 2],
+    seed: f64,
+) {
+    let step = width / count.to_f64()
+    for k in 0..count {
+        let lit = (whole(seed * 977.0) + k * 7) % 3 == 0
+        let z = -width / 2.0 + step * (k.to_f64() + 0.5)
+        g.piece([0.12, size[1], size[0]], if lit { .Glow } else { .Glass }, [x, y, z])
+    }
+}
+
+/// A water tank on legs: the orange toren on every roof.
+priv fn Model.toren(mut g: Model, p: [f64; 3], seed: f64) {
+    let (x, y, z) = split(p)
+    for dx in [-0.35f64, 0.35] {
+        for dz in [-0.35f64, 0.35] { g.piece([0.08, 1.2, 0.08], .Metal, [x + dx, y + 0.6, z + dz]) }
+    }
+    let tank: Material = if seed > 0.5 { .Rust } else { .Tarp(0) }
+    g.cyl(0.55, 0.55, 1.1, tank, [x, y + 1.75, z], 10)
+    g.cyl(0.2, 0.55, 0.25, tank, [x, y + 2.42, z], 10)
+}
+
+priv fn Model.dish(mut g: Model, p: [f64; 3]) {
+    let (x, y, z) = split(p)
+    g.piece([0.08, 0.7, 0.08], .Metal, [x, y + 0.35, z])
+    g.rod(0.5, 0.15, 0.18, .White, at([x + 0.15, y + 0.85, z]).about_z(-0.9), 8)
+}
+
+/// Five cloths on a line `length` long, its middle at `p`.
+priv fn Model.laundry(mut g: Model, p: [f64; 3], length: f64, seed: f64) {
+    let (x, y, z) = split(p)
+    let from = z - length / 2.0
+    g.span(vec(x, y, from), vec(x, y, z + length / 2.0), 0.03, .Wire)
+    for k: u32 in 0..5 {
+        let hung = from + (k.to_f64() + 0.6) * (length / 5.4)
+        g.piece([0.05, 0.5, 0.35], .Tarp((whole(seed * 13.0) + k) % 6), [x, y - 0.27, hung])
+    }
+}
+
+/// A shop-house: two or three floors, rolling shutters, a sign band, an awning.
+pub fn ruko(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let skin = wall(seed, 1.0)
+    let floors: u32 = if seed > 0.7 { 3 } else { 2 }
+    let height = floors.to_f64() * 3.3
+    let front = depth / 2.0
+
+    g.piece([depth, height, width], skin, [0.0, height / 2.0, 0.0])
+    // Parapet with a cornice: the flat-topped ruko silhouette.
+    g.piece([depth - 0.1, 0.25, width - 0.1], .Concrete, [0.0, height + 0.12, 0.0])
+    g.piece([0.3, 0.9, width - 0.2], skin, [front - 0.15, height + 0.6, 0.0])
+
+    // Ground floor: shutter or open shop with goods, then the sign and awning.
+    let open = frac(seed * 7.0) > 0.35
+    g.piece([0.1, 2.7, width * 0.86], if open { .Glass } else { .Steel }, [front - 0.05, 1.4, 0.0])
+    if !open {
+        let y: f64 = 0.3
+        while y < 2.7 {
+            g.piece([0.04, 0.04, width * 0.86], .Metal, [front - 0.1, y, 0.0])
+            y += 0.3
+        }
+    }
+    g.piece([0.16, 1.0, width * 0.92], shop_sign(seed), [front - 0.08, 3.3, 0.0])
+    // The awning hangs inside the front line, over the shop's own forecourt: a
+    // building fills its lot and never reaches past it.
+    let awning = at([front - 0.85, 2.85, 0.0]).about_z(-0.12)
+    g.slab([1.6, 0.1, width * 0.96], tarp(seed, 5.0), awning)
+
+    // Upper floors: windows, a balcony rail, a split AC unit.
+    for floor in 1..floors {
+        let base = floor.to_f64() * 3.3
+        let y = base + 1.6
+        g.panes(front - 0.05, y, width * 0.8, 2, [width * 0.3, 1.4], seed + floor.to_f64())
+        g.piece([0.8, 0.1, width * 0.9], .White, [front - 0.4, base + 0.2, 0.0])
+        g.piece([0.05, 0.8, width * 0.9], .Metal, [front - 0.78, base + 0.6, 0.0])
+        g.piece([0.5, 0.5, 0.8], .White, [front - 0.25, y + 1.1, width * 0.35])
+    }
+    if seed > 0.4 { g.toren([-depth * 0.2, height + 0.25, -width * 0.2], seed) }
+    if seed > 0.8 { g.dish([depth * 0.1, height + 0.25, width * 0.25]) }
+    g
+}
+
+/// A warung: tarpaulin roof, counter, benches, crates, and a painted name.
+pub fn warung(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let front = depth / 2.0
+
+    // The back half is a shed; the front half is the counter under the tarp.
+    g.piece([depth * 0.5, 2.5, width * 0.94], wall(seed, 2.0), [-depth * 0.22, 1.25, 0.0])
+    g.piece([0.6, 0.95, width * 0.8], .Wood, [front - 0.5, 0.48, 0.0])
+    g.piece([0.8, 0.08, width * 0.85], .WoodDark, [front - 0.5, 0.98, 0.0])
+    // Snacks hung in strips and jars on the counter.
+    for k: u32 in 0..4 {
+        let i = k.to_f64()
+        let z = -width * 0.3 + i * width * 0.2
+        g.piece([0.08, 0.7, 0.2], tarp(seed + i * 0.1, 3.0), [front - 0.85, 1.9, z])
+        g.cyl(0.13, 0.13, 0.3, .Mirror, [front - 0.5, 1.17, z], 6)
+    }
+    for z in [-width * 0.45, width * 0.45] { g.piece([0.1, 2.4, 0.1], .Wood, [front - 0.1, 1.2, z]) }
+    g.piece([depth * 0.94, 0.1, width * 0.96], tarp(seed, 4.0), [0.0, 2.55, 0.0])
+    let name = board_in(if seed > 0.5 { "WARUNG" } else { "WARTEG" }, CREAM, SIGNS[0])
+    g.piece([0.12, 0.7, width * 0.9], name, [front - 0.1, 3.05, 0.0])
+    // A long bench out front, crates and a gas bottle.
+    g.piece([0.4, 0.45, width * 0.7], .Wood, [front - 1.1, 0.23, 0.0])
+    g.piece([0.5, 0.4, 0.6], .Red, [front - 1.6, 0.2, width * 0.3])
+    g.cyl(0.18, 0.18, 0.5, .Green, [front - 1.6, 0.25, -width * 0.3], 8)
+    g
+}
+
+/// A kampung house: hipped tile roof, a teras with two posts, a fence.
+pub fn house(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let height = 3.2 + frac(seed * 3.7) * 0.8
+    let hipped = frac(seed * 5.0) > 0.35
+    let inner = depth - 2.0
+    let front = depth / 2.0
+
+    g.piece([inner, height, width * 0.92], wall(seed, 3.0), [-1.0, height / 2.0, 0.0])
+    let rise = least(width, depth) * 0.32
+    g.roof(depth - 0.2, width * 0.92, rise, hipped, pick(ROOFS, seed, 2.0), [0.0, height, 0.0])
+    if !hipped { g.piece([depth - 0.2, 0.1, 0.1], .White, [0.0, height, width * 0.46 + 0.3]) }
+    // Teras: posts, a door, two windows with white frames.
+    for z in [-width * 0.36, width * 0.36] {
+        g.piece([0.2, height, 0.2], .White, [front - 0.2, height / 2.0, z])
+    }
+    g.piece([0.12, 2.1, 0.95], .WoodDark, [inner / 2.0 - 0.94, 1.05, -width * 0.15])
+    for z in [width * 0.22, -width * 0.38] {
+        if z.abs() > width / 2.0 - 0.4 { continue }
+        g.piece([0.14, 1.2, 1.0], .White, [inner / 2.0 - 0.95, 1.7, z])
+        g.piece([0.18, 1.0, 0.8], .Glass, [inner / 2.0 - 0.94, 1.7, z])
+    }
+    g.piece([2.0, 0.12, width * 0.9], .Paving, [front - 1.0, 0.06, 0.0])
+    // A low fence with a gate gap, and a pot or two.
+    if seed > 0.3 {
+        for z in [-width * 0.32, width * 0.32] {
+            g.piece([0.15, 0.9, width * 0.32], .White, [front - 0.1, 0.45, z])
+        }
+    }
+    g.cyl(0.25, 0.18, 0.4, .Rust, [front - 0.3, 0.2, width * 0.3], 6)
+    g.cyl(0.35, 0.35, 0.5, .Leaf, [front - 0.3, 0.6, width * 0.3], 6)
+    if seed > 0.55 { g.toren([-depth * 0.3, height - 0.3, width * 0.32], seed) }
+    g
+}
+
+/// How many units about `each` metres wide a row holds, one to six.
+priv fn units_in(width: f64, each: f64) -> u32 { whole(within(width / each, 1.0, 6.0)) }
+
+/// Kos-kosan: two floors of rented rooms, a corridor, a row of doors.
+pub fn kos(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let front = depth / 2.0
+    // Rooms line the width; the corridor runs the depth in front of them.
+    let units = units_in(width, 2.8)
+    let unit = width / units.to_f64()
+    g.piece([depth - 1.6, 6.4, width * 0.96], wall(seed, 4.0), [-0.8, 3.2, 0.0])
+    g.piece([1.6, 0.2, width * 0.96], .Concrete, [front - 0.8, 3.2, 0.0])
+    g.piece([0.08, 1.0, width * 0.96], .Metal, [front - 0.06, 3.8, 0.0])
+    for k in 0..units {
+        let z = -width / 2.0 + unit * (k.to_f64() + 0.5)
+        for y in [1.05f64, 4.25] {
+            g.piece([0.1, 2.1, unit * 0.7], sign(seed + k.to_f64(), 2.0), [front - 1.58, y, z])
+            g.piece([0.1, 0.8, unit * 0.6], .Glass, [front - 1.58, y + 0.3, z + unit * 0.1])
+        }
+    }
+    g.roof(depth - 0.2, width * 0.96, 2.2, false, pick(ROOFS, seed, 3.0), [0.0, 6.4, 0.0])
+    let name = board("KOS PUTRI", TARPS[4])
+    g.piece([0.16, 0.8, least(3.2, width * 0.5)], name, [front - 0.05, 3.0, 0.0])
+    g.laundry([front - 0.4, 6.0, 0.0], width * 0.8, seed)
+    g
+}
+
+/// Rumah petak: a terrace of tiny kampung homes under one long roof.
+pub fn petak(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let front = depth / 2.0
+    let units = units_in(width, 3.4)
+    let unit = width / units.to_f64()
+    for k in 0..units {
+        let z = -width / 2.0 + unit * (k.to_f64() + 0.5)
+        g.piece([depth - 0.2, 3.0, unit - 0.06], wall(seed + k.to_f64() * 0.13, 5.0), [0.0, 1.5, z])
+        g.piece([0.1, 1.9, unit * 0.28], .WoodDark, [front - 0.06, 0.95, z - unit * 0.2])
+        g.piece([0.1, 0.8, unit * 0.3], .Glass, [front - 0.06, 1.6, z + unit * 0.18])
+        if (k + whole(seed * 10.0)) % 2 == 0 {
+            g.cyl(0.22, 0.16, 0.35, .Rust, [front - 0.5, 0.18, z + unit * 0.3], 6)
+            g.cyl(0.3, 0.3, 0.4, .LeafLight, [front - 0.5, 0.55, z + unit * 0.3], 6)
+        }
+    }
+    let cover: Material = if seed > 0.5 { .Tile } else { .Tin }
+    g.roof(depth - 0.2, width * 0.98, 1.8, false, cover, [0.0, 3.0, 0.0])
+    g.laundry([front - 0.6, 2.2, 0.0], width * 0.5, seed)
+    g
+}
+
+/// A filler block: a terrace with two floors of windows on every side, a broken
+/// roofline and clutter on all four corners of the roof.
+///
+/// Every other building here has one face, the one that looks at the road, and
+/// blank walls elsewhere. A lot in the middle of a block has no road to look at,
+/// so it takes this instead: nothing on it is a back.
+pub fn filler(seed: f64, width: f64, depth: f64) -> Model {
+    let g = Model.new()
+    let height: f64 = 6.2
+    g.piece([depth, height, width], wall(seed, 11.0), [0.0, height / 2.0, 0.0])
+    g.piece([depth - 0.1, 0.25, width - 0.1], .Concrete, [0.0, height + 0.1, 0.0])
+
+    // A row of gables across the width: the roofline of a terrace, not a box.
+    let units = whole(within(width / 3.2 + 0.5, 2.0, 5.0))
+    let unit = width / units.to_f64()
+    for k in 0..units {
+        let z = -width / 2.0 + unit * (k.to_f64() + 0.5)
+        let hipped = (k + whole(seed * 9.0)) % 3 == 0
+        let cover: Material = if k % 2 == 0 { .Tile } else { .TileDark }
+        g.roof(depth - 0.2, unit - 0.04, least(unit, depth) * 0.3, hipped, cover, [0.0, height, z])
+    }
+
+    // Two floors of windows on all four sides, and a door on the long ones.
+    for k: u32 in 0..4 {
+        let long = k < 2
+        let side: f64 = if k % 2 == 0 { 1.0 } else { -1.0 }
+        let run = if long { width } else { depth }
+        let count = whole(most(run / 2.6 + 0.5, 2.0))
+        for y in [1.6f64, 4.4] {
+            for w in 0..count {
+                let t = -run / 2.0 + run / count.to_f64() * (w.to_f64() + 0.5)
+                let lit = (whole(seed * 977.0) + w + k * 3) % 4 == 0
+                let pane: Material = if lit { .Glow } else { .Glass }
+                if long {
+                    g.piece([0.1, 1.2, 1.1], pane, [side * (depth / 2.0 - 0.04), y, t])
+                } else {
+                    g.piece([1.1, 1.2, 0.1], pane, [t, y, side * (width / 2.0 - 0.04)])
+                }
+            }
+        }
+        if long && (k + whole(seed * 5.0)) % 2 == 0 {
+            g.piece([0.12, 2.0, 0.9], .WoodDark, [side * (depth / 2.0 - 0.05), 1.0, run * 0.3])
+        }
+    }
+
+    // Clutter on every side of the roof, so no view of it is blank.
+    let top = height + 0.2
+    if seed > 0.25 { g.toren([-depth * 0.22, top, -width * 0.22], seed) }
+    if seed > 0.55 { g.toren([depth * 0.2, top, width * 0.18], seed) }
+    if seed > 0.45 { g.dish([depth * 0.15, top, -width * 0.3]) }
+    g.laundry([depth / 2.0 - 0.5, height - 1.2, -width * 0.15], least(width * 0.5, 6.0), seed)
+    g
+}
+
+/// Rumah susun: five floors of flats, laundry on every balcony.
+pub fn rusun(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 26.0
+    let depth: f64 = 11.0
+    let height: f64 = 15.0
+    let front = depth / 2.0
+    g.piece([depth, height, width], wall(seed, 6.0), [0.0, height / 2.0, 0.0])
+    for floor: u32 in 0..5 {
+        let f = floor.to_f64()
+        let y = f * 3.0
+        g.piece([1.4, 0.2, width], .White, [front + 0.7, y + 0.1, 0.0])
+        g.piece([0.08, 1.0, width], .White, [front + 1.36, y + 0.6, 0.0])
+        g.panes(front + 0.02, y + 1.6, width - 2.0, 8, [1.2, 1.4], seed + f * 0.3)
+        if floor > 0 {
+            let z = -width * 0.2 + f % 2.0 * 6.0
+            g.laundry([front + 1.0, y + 2.6, z], 6.0, seed + f)
+        }
+    }
+    // A stair core in a contrasting colour, the name on top.
+    g.piece([depth + 0.4, height + 2.0, 4.0], .White, [0.0, (height + 2.0) / 2.0, width / 2.0 - 2.0])
+    g.piece([depth + 0.4, 0.4, width + 0.4], .White, [0.0, height + 0.2, 0.0])
+    g.piece([0.2, 1.4, 6.0], board("RUSUNAWA", SIGNS[1]), [front + 0.2, height + 1.2, -4.0])
+    for z in [-6.0f64, -2.0] { g.toren([-2.0, height + 0.4, z], seed) }
+    g
+}
+
+/// An apartment tower: a podium, a slab of balconies, a crown.
+pub fn apartemen(seed: f64) -> Model {
+    let g = Model.new()
+    let floors = 14 + whole(seed * 10.0)
+    let height = floors.to_f64() * 3.1
+    let middle = 6.0 + height / 2.0
+    g.piece([22.0, 6.0, 22.0], .Concrete, [0.0, 3.0, 0.0])
+    g.piece([0.2, 3.5, 18.0], .Mirror, [11.02, 2.3, 0.0])
+    g.piece([16.0, height, 14.0], white_or(seed, wall(seed, 7.0)), [0.0, middle, 0.0])
+    let floor: u32 = 0
+    while floor < floors {
+        let f = floor.to_f64()
+        let y = 6.0 + f * 3.1
+        g.piece([1.2, 0.25, 14.4], .White, [8.6, y + 0.1, 0.0])
+        g.panes(8.02, y + 1.6, 12.0, 4, [2.2, 1.8], seed + f * 0.11)
+        g.panes(8.02, y + 4.7, 12.0, 4, [2.2, 1.8], seed + f * 0.17)
+        floor += 2
+    }
+    for z in [-7.02f64, 7.02] { g.piece([12.0, height, 0.12], .Glass, [0.0, middle, z]) }
+    g.piece([17.0, 3.0, 15.0], sign(seed, 4.0), [0.0, 6.0 + height + 1.5, 0.0])
+    g
+}
+
+/// Half of the big buildings are white.
+priv fn white_or(seed: f64, move other: Material) -> Material { if seed > 0.5 { .White } else { other } }
+
+/// A glass office tower with a stepped crown and a logo band.
+pub fn kantor(seed: f64) -> Model {
+    let g = Model.new()
+    let height = 40.0 + seed * 40.0
+    let glass: Material = if seed > 0.5 { .Curtain } else { .Glass }
+    g.piece([18.0, height, 18.0], glass, [0.0, height / 2.0, 0.0])
+    let y: f64 = 4.0
+    while y < height {
+        g.piece([18.3, 0.35, 18.3], .White, [0.0, y, 0.0])
+        y += 4.0
+    }
+    for x in [-9.0f64, 9.0] {
+        for z in [-9.0f64, 9.0] { g.piece([1.0, height, 1.0], .White, [x, height / 2.0, z]) }
+    }
+    g.piece([12.0, 6.0, 12.0], glass, [0.0, height + 3.0, 0.0])
+    g.piece([12.3, 0.4, 12.3], .White, [0.0, height + 6.0, 0.0])
+    g.cyl(0.15, 0.15, 8.0, .Metal, [0.0, height + 10.0, 0.0], 4)
+    let names: [str; 4] = ["BANK", "MENARA", "PLAZA", "GRAHA"]
+    g.piece([0.3, 2.2, 10.0], board(pick(names, seed, 1.0), NAVY), [9.2, height - 2.0, 0.0])
+    g.piece([4.0, 0.4, 10.0], .White, [11.0, 4.0, 0.0])
+    g
+}
+
+/// A minimarket: glass front, a striped band, a sign, a bin.
+pub fn minimarket(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 10.0
+    let depth: f64 = 9.0
+    let front = depth / 2.0
+    let blue = seed > 0.5
+    let upper: Material = if blue { .Tarp(0) } else { .Yellow }
+    let lower: Material = if blue { .Yellow } else { .Tarp(0) }
+    g.piece([depth, 4.4, width], .White, [0.0, 2.2, 0.0])
+    g.piece([0.12, 2.8, width * 0.9], .Mirror, [front + 0.01, 1.5, 0.0])
+    g.piece([0.4, 0.4, width + 0.2], .Red, [front + 0.1, 3.2, 0.0])
+    g.piece([0.4, 0.4, width + 0.2], upper, [front + 0.1, 3.6, 0.0])
+    g.piece([0.4, 0.5, width + 0.2], lower, [front + 0.1, 4.05, 0.0])
+    let name = if blue { board("MINIMART", SIGNS[1]) } else { board("SERBAMART", SIGNS[0]) }
+    g.piece([0.3, 1.2, 6.0], name, [front + 0.2, 5.0, 0.0])
+    g.piece([2.0, 0.2, width], .Concrete, [front + 1.0, 0.1, 0.0])
+    g.cyl(0.35, 0.35, 0.9, .Red, [front + 0.6, 0.65, width / 2.0 - 0.6], 8)
+    g
+}
+
+/// A bengkel: an open workshop bay, stacked tyres, a lift and an oil sign.
+pub fn bengkel(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 7.0
+    let depth: f64 = 8.0
+    let front = depth / 2.0
+    let skin = wall(seed, 8.0)
+    for z in [-width / 2.0, width / 2.0] { g.piece([depth, 3.8, 0.3], skin, [0.0, 1.9, z]) }
+    g.piece([0.3, 3.8, width], skin, [-front, 1.9, 0.0])
+    g.slab([depth + 1.4, 0.15, width + 0.6], .Tin, at([0.6, 3.9, 0.0]).about_z(-0.06))
+    g.piece([depth, 0.1, width], .Concrete, [0.0, 0.05, 0.0])
+    g.piece([0.16, 0.9, width * 0.9], board_in("BENGKEL", NAVY, SIGNS[2]), [front + 0.5, 4.5, 0.0])
+    for k: u32 in 0..5 {
+        let i = k.to_f64()
+        let tyre = at([front - 0.6, 0.15 + i * 0.26, width / 2.0 - 0.8]).about_y(i)
+        g.rod(0.4, 0.4, 0.25, .Rubber, tyre, 10)
+    }
+    g.piece([3.6, 0.15, 1.6], .Red, [-0.5, 1.1, -0.8])
+    g.piece([0.3, 1.1, 0.3], .Metal, [-0.5, 0.55, -0.8])
+    g
+}
+
+/// A gudang: an arched tin warehouse with a loading dock.
+pub fn gudang(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 18.0
+    let depth: f64 = 24.0
+    let front = depth / 2.0
+    g.piece([depth, 5.0, width], wall(seed, 9.0), [0.0, 2.5, 0.0])
+    let vault = at([0.0, 5.0, 0.0]).about_z(std.f64.PI / 2.0).scaled([0.35, 1.0, 1.0])
+    let tin: Material = if seed > 0.5 { .Spandek } else { .Tin }
+    g.put(tin, vault, drum(width / 2.0, width / 2.0, depth, 12, std.f64.PI))
+    g.piece([0.12, 4.0, 6.0], .Steel, [front + 0.01, 2.0, 0.0])
+    g.piece([3.0, 1.1, width], .Concrete, [front + 1.5, 0.55, 0.0])
+    g
+}
+
+/// A mall: a big box, a glass atrium, a giant sign.
+pub fn mal(seed: f64) -> Model {
+    let g = Model.new()
+    g.piece([40.0, 14.0, 50.0], white_or(seed, wall(seed, 10.0)), [0.0, 7.0, 0.0])
+    g.piece([8.0, 16.0, 20.0], .Mirror, [18.0, 8.0, 0.0])
+    g.piece([0.4, 4.0, 18.0], board("MAL KOTA", TARPS[4]), [22.3, 18.0, 0.0])
+    g.piece([30.0, 2.0, 40.0], .Concrete, [-2.0, 15.0, 0.0])
+    for k: u32 in 0..4 { g.piece([4.0, 2.0, 4.0], .Steel, [-10.0 + k.to_f64() * 6.0, 17.0, -12.0]) }
+    g
+}

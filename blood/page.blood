@@ -199,13 +199,6 @@ pub fn rule_fine(id: u32) -> u32 { game.drive.fine_of(id) }
 @export("rule_points")
 pub fn rule_points(id: u32) -> u32 { game.drive.points_of_rule(id) }
 
-/// The length of a car body, by its code.
-@export("body_length")
-pub fn body_length(body: u32) -> u32 {
-    let .Some(b) = game.drive.Body.at(body.to_u64()) else { return 0 }
-    game.drive.body_length(b)
-}
-
 // ===========================================================================
 // The world
 // ===========================================================================
@@ -284,3 +277,51 @@ pub fn world_cell(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
 pub fn world_drawn(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
     give(draw.cell.drawn(seed, i, j), mut out)
 }
+
+// ===========================================================================
+// Models
+// ===========================================================================
+
+@export("draw_shelves")
+pub fn draw_shelves(mut out: [u32]) -> u32 { give(draw.model.shelves(), mut out) }
+
+/// A model by its kind. A `width` above zero asks for that plot in place of the
+/// kind's own.
+@export("draw_model")
+pub fn draw_model(kind: u32, seed: f64, width: f64, depth: f64, mut out: [u32]) -> u32 {
+    let .Some(k) = draw.model.Kind.at(kind.to_u64()) else { return 0 }
+    let asked: Option<draw.model.Plot> = if width > 0.0 { .Some(draw.model.Plot { width, depth }) } else { .None }
+    give(draw.model.build(k, seed, asked).built(), mut out)
+}
+
+/// A traffic car by its body and its colour's number.
+@export("draw_car")
+pub fn draw_car(body: u32, colour: u32, mut out: [u32]) -> u32 {
+    let .Some(b) = game.drive.Body.at(body.to_u64()) else { return 0 }
+    give(draw.model.traffic_car(b, colour).built(), mut out)
+}
+
+@export("draw_player")
+pub fn draw_player(mut out: [u32]) -> u32 { give(draw.model.player_car().built(), mut out) }
+
+@export("draw_flag")
+pub fn draw_flag(height: f64, mut out: [u32]) -> u32 { give(draw.model.flag(height).built(), mut out) }
+
+/// Pennants on a string from one point to another.
+@export("draw_pennants")
+pub fn draw_pennants(
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    mut out: [u32],
+) -> u32 {
+    let string = draw.model.pennants(draw.model.vec(ax, ay, az), draw.model.vec(bx, by, bz))
+    give(string.built(), mut out)
+}
+
+/// The paints of what the page still builds itself.
+@export("draw_palette")
+pub fn draw_palette(mut out: [u32]) -> u32 { give(draw.model.palette(), mut out) }

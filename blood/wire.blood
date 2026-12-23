@@ -2,8 +2,9 @@
 //
 // A number is itself, a metre is the bits of its f32, a bool is 0 or 1, and an
 // enum is its variant's place in the declaration. A list is its length, then
-// its items. A struct is its fields in order, so the declaration of a struct
-// that derives `Wire` is the layout the page reads.
+// its items, and a text is a list of its bytes. A struct is its fields in
+// order, so the declaration of a struct that derives `Wire` is the layout the
+// page reads.
 namespace wire
 
 @deriver(derive_wire)
@@ -21,6 +22,14 @@ impl Wire for f32 {
 
 impl Wire for bool {
     fn put(x: bool, mut w: Vec<u32>) { w.push(base.bit(x)) }
+}
+
+/// A text is its length in bytes, then a word for each byte.
+impl Wire for str {
+    fn put(x: str, mut w: Vec<u32>) {
+        w.push(x.len().to_u32())
+        for i in 0..x.len() { w.push(x.byte(i).to_u32()) }
+    }
 }
 
 impl<T: Wire> Wire for Vec<T> {

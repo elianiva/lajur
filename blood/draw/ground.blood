@@ -5,36 +5,27 @@
 // up, so the page gives them all one normal.
 namespace draw.ground
 
-/// What a triangle is made of, by the names of the page's materials.
-@derive(Copy, Eq, wire.Wire)
-pub enum Material {
-    Asphalt
-    Lane
-    Paint
-    Walk
-    Paving
-    Ground
-    Grass
-    Field
-    Water
-    Concrete
-    Kerb
+/// The triangles of one material.
+pub struct Patch { material: draw.model.Material, at: Vec<draw.model.Vertex> }
+
+/// One patch for each material laid so far.
+pub struct Ground { patches: Vec<Patch> }
+
+pub fn Ground.lay(mut g: Ground, material: draw.model.Material, y: f32, triangles: [game.parcels.Point]) {
+    let k: u64 = 0
+    while k < g.patches.len() && g.patches[k].material != material { k += 1 }
+    if k == g.patches.len() { g.patches.push(Patch { material: material.clone(), at: [] }) }
+    for p in triangles { g.patches[k].at.push(draw.model.Vertex { x: p.x, y, z: p.z }) }
 }
 
-@derive(Copy, wire.Wire)
-pub struct Vertex { x: f32, y: f32, z: f32 }
-
-@derive(wire.Wire)
-pub struct Mesh { material: Material, at: Vec<Vertex> }
-
-/// One mesh for each material laid so far.
-pub struct Ground { meshes: Vec<Mesh> }
-
-pub fn Ground.lay(mut g: Ground, material: Material, y: f32, triangles: [game.parcels.Point]) {
-    let k: u64 = 0
-    while k < g.meshes.len() && g.meshes[k].material != material { k += 1 }
-    if k == g.meshes.len() { g.meshes.push(Mesh { material, at: [] }) }
-    for p in triangles { g.meshes[k].at.push(Vertex { x: p.x, y, z: p.z }) }
+/// For the page: with no normals, because every triangle faces up.
+pub fn Ground.meshes(g: Ground) -> Vec<draw.model.Mesh> {
+    let out: Vec<draw.model.Mesh> = []
+    for p in g.patches {
+        let paint = draw.model.paint(p.material)
+        out.push(draw.model.Mesh { paint, at: p.at.clone(), normals: [], spots: [] })
+    }
+    out
 }
 
 // ===========================================================================
@@ -100,7 +91,7 @@ pub fn triangles(poly: [game.parcels.Point]) -> Vec<game.parcels.Point> {
     out
 }
 
-pub fn Ground.area(mut g: Ground, material: Material, y: f32, poly: [game.parcels.Point]) {
+pub fn Ground.area(mut g: Ground, material: draw.model.Material, y: f32, poly: [game.parcels.Point]) {
     g.lay(material, y, triangles(poly))
 }
 
@@ -121,7 +112,7 @@ priv fn reach(a: game.parcels.Point, b: game.parcels.Point) -> Reach {
 /// A strip along a line, `half` metres to each side.
 pub fn Ground.ribbon(
     mut g: Ground,
-    material: Material,
+    material: draw.model.Material,
     y: f32,
     pts: [game.parcels.Point],
     half: f32,

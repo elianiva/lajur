@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { buildCar, PLAYER_COLOUR, trafficColour, type CarMesh } from "../assets/cars.ts";
+import { playerCar, trafficCar, type Built } from "../assets/models.ts";
 import type { CarView, Snapshot } from "../model/shift.ts";
 import type { Route } from "./route.ts";
 
@@ -7,7 +7,7 @@ import type { Route } from "./route.ts";
 const ROAD_Y = 0.14;
 
 interface Tracked {
-  car: CarMesh;
+  car: Built;
   lateral: number;
   signature: string;
 }
@@ -19,7 +19,7 @@ interface Tracked {
  */
 export class Traffic {
   readonly group = new THREE.Group();
-  readonly player: CarMesh;
+  readonly player = playerCar();
   private tracked = new Map<number, Tracked>();
   private playerLateral = 0;
   private spin = 0;
@@ -29,10 +29,9 @@ export class Traffic {
 
   private route: Route;
 
-  constructor(route: Route, player: CarMesh) {
+  constructor(route: Route) {
     this.route = route;
-    this.player = player;
-    this.group.add(player.group);
+    this.group.add(this.player.group);
   }
 
   update(state: Snapshot, dt: number): void {
@@ -59,12 +58,12 @@ export class Traffic {
 
     for (const view of cars) {
       seen.add(view.id);
-      const signature = `${view.body}:${view.colour}:${Math.round(view.length)}`;
+      const signature = `${view.body}:${view.colour}`;
       let tracked = this.tracked.get(view.id);
 
       if (!tracked || tracked.signature !== signature) {
         if (tracked) this.group.remove(tracked.car.group);
-        const car = buildCar(view.body, trafficColour(view.colour), view.length);
+        const car = trafficCar(view.body, view.colour);
         tracked = { car, lateral: view.lateral, signature };
         this.group.add(car.group);
         this.tracked.set(view.id, tracked);
@@ -86,5 +85,3 @@ export class Traffic {
     }
   }
 }
-
-export { PLAYER_COLOUR };

@@ -1,0 +1,309 @@
+// Landmarks: the buildings a kota is navigated by. Each faces +x like the rest.
+namespace draw.model
+
+/// A red-and-white flag on a pole, standing at `p`.
+priv fn Model.flag(mut g: Model, p: [f64; 3], height: f64) {
+    let (x, y, z) = split(p)
+    g.cyl(0.08, 0.1, height, .White, [x, y + height / 2.0, z], 6)
+    g.piece([0.04, 0.5, 1.4], .Red, [x, y + height - 0.3, z + 0.72])
+    g.piece([0.04, 0.5, 1.4], .White, [x, y + height - 0.8, z + 0.72])
+}
+
+pub fn flag(height: f64) -> Model {
+    let g = Model.new()
+    g.flag([0.0, 0.0, 0.0], height)
+    g
+}
+
+/// A three-tier pyramid roof with its base at `y`: the tajug of a Javanese
+/// mosque, the joglo of a pendopo.
+priv fn Model.tajug(mut g: Model, move size: f64, cover: Material, move y: f64) {
+    for tier: u32 in 0..3 {
+        let last = tier == 2
+        let height = size * if last { 0.55 } else { 0.28 }
+        g.roof(size, size, height, true, cover, [0.0, y, 0.0])
+        y += height * 0.62
+        if !last { g.piece([size * 0.5, height * 0.5, size * 0.5], .White, [0.0, y, 0.0]) }
+        y += height * 0.3
+        size *= 0.58
+    }
+    g.ball(0.4, .Gold, [0.0, y + 0.2, 0.0])
+}
+
+/// A domed mosque with a minaret and a crescent.
+pub fn masjid(seed: f64) -> Model {
+    let g = Model.new()
+    let skin = white_or(seed, wall(seed, 11.0))
+    let dress: Material = if seed > 0.5 { .Green } else { .Gold }
+    g.piece([18.0, 7.0, 18.0], skin, [0.0, 3.5, 0.0])
+    g.piece([18.4, 0.6, 18.4], dress, [0.0, 7.3, 0.0])
+    // Serambi: the open porch on the street side, arches as dark panels.
+    g.piece([5.0, 0.4, 16.0], .White, [11.5, 4.8, 0.0])
+    for z in [-7.0f64, -3.5, 0.0, 3.5, 7.0] {
+        g.piece([0.5, 4.6, 0.5], .White, [13.6, 2.3, z])
+        g.piece([0.12, 3.2, 2.2], .Glass, [9.02, 2.0, z])
+    }
+    g.piece([6.0, 0.25, 18.0], .Paving, [11.5, 0.12, 0.0])
+    g.piece([7.0, 2.5, 7.0], skin, [0.0, 8.6, 0.0])
+    g.dome(5.5, dress, [0.0, 9.8, 0.0])
+    g.cyl(0.1, 0.1, 1.8, .Gold, [0.0, 16.1, 0.0], 4)
+    g.put(.Gold, at([0.0, 17.3, 0.0]).about_z(0.8), ring(0.5, 0.12, 4, 10, std.f64.PI * 1.4))
+    for x in [6.0f64, -6.0] {
+        for z in [6.0f64, -6.0] { g.dome(1.4, dress, [x, 7.6, z]) }
+    }
+    // The minaret: tall, banded, a balcony and a small dome.
+    let x: f64 = 9.0
+    let z: f64 = 11.0
+    g.cyl(1.1, 1.3, 26.0, .White, [x, 13.0, z], 8)
+    for y in [8.0f64, 16.0] { g.cyl(1.35, 1.35, 0.5, dress, [x, y, z], 8) }
+    g.cyl(1.8, 1.8, 0.5, .White, [x, 22.0, z], 8)
+    g.cyl(0.8, 0.8, 2.5, .White, [x, 27.2, z], 8)
+    g.dome(1.0, dress, [x, 28.4, z])
+    g.piece([0.25, 1.1, 8.0], board("MASJID", SIGNS[3]), [14.15, 5.6, 0.0])
+    g
+}
+
+/// A Javanese mosque: a square hall under a three-tier tajug roof.
+pub fn masjid_jawa(seed: f64) -> Model {
+    let g = Model.new()
+    g.piece([16.0, 1.0, 16.0], .White, [0.0, 0.5, 0.0])
+    g.piece([13.0, 4.5, 13.0], wall(seed, 12.0), [0.0, 3.25, 0.0])
+    for z in [-4.5f64, -1.5, 1.5, 4.5] { g.piece([0.12, 2.6, 1.6], .WoodDark, [6.52, 2.6, z]) }
+    g.tajug(18.0, if seed > 0.5 { .TileDark } else { .GreenRoof }, 5.5)
+    // The bedug drum on its stand, on the porch.
+    g.rod(0.7, 0.7, 1.4, .Wood, at([7.4, 2.0, 5.5]).about_z(std.f64.PI / 2.0), 10)
+    g.piece([0.8, 1.3, 1.8], .WoodDark, [7.4, 1.1, 5.5])
+    g
+}
+
+/// A church: a nave, a bell tower and a cross.
+pub fn gereja(seed: f64) -> Model {
+    let g = Model.new()
+    let skin = white_or(seed, wall(seed, 13.0))
+    g.piece([22.0, 8.0, 11.0], skin, [-2.0, 4.0, 0.0])
+    let nave = at([-2.0, 8.0, 0.0]).about_y(std.f64.PI / 2.0)
+    g.put(.TileDark, nave, pitched(11.6, 22.6, 5.0, false))
+    for x in [-10.0f64, -5.0, 0.0, 5.0] { g.piece([1.2, 3.4, 0.12], .Mirror, [x, 4.0, 5.52]) }
+    g.piece([5.0, 16.0, 5.0], skin, [9.0, 8.0, 0.0])
+    g.roof(5.6, 5.6, 6.0, true, .TileDark, [9.0, 16.0, 0.0])
+    g.piece([0.4, 3.0, 0.4], .Gold, [9.0, 23.5, 0.0])
+    g.piece([0.4, 0.4, 1.8], .Gold, [9.0, 24.2, 0.0])
+    g.piece([0.12, 3.6, 2.2], .WoodDark, [11.52, 1.8, 0.0])
+    g.lump(1.2, .Glow, [11.4, 12.0, 0.0], [0.15, 1.0, 1.0])
+    g
+}
+
+/// A klenteng: red walls, a sweeping tile roof, lanterns and a gold ridge.
+pub fn klenteng(seed: f64) -> Model {
+    let g = Model.new()
+    g.piece([14.0, 0.8, 14.0], .White, [0.0, 0.4, 0.0])
+    g.piece([11.0, 5.0, 12.0], .Red, [0.0, 3.3, 0.0])
+    let cover: Material = if seed > 0.5 { .Tile } else { .GreenRoof }
+    g.roof(13.5, 15.0, 3.6, false, cover, [0.0, 5.8, 0.0])
+    g.piece([0.5, 0.5, 15.6], .Gold, [0.0, 9.5, 0.0])
+    for z in [-7.8f64, 7.8] { g.piece([0.6, 1.4, 0.6], .Gold, [0.0, 10.1, z]) }
+    g.piece([3.4, 0.3, 12.5], .Tile, [6.8, 4.6, 0.0])
+    for z in [-5.0f64, -1.7, 1.7, 5.0] {
+        g.cyl(0.3, 0.3, 4.0, .Red, [7.8, 2.8, z], 8)
+        g.lump(0.45, .Red, [7.8, 3.9, z], [1.0, 0.75, 1.0])
+        g.piece([0.1, 0.12, 0.5], .Gold, [7.8, 3.5, z])
+    }
+    g.piece([0.12, 3.2, 3.4], .WoodDark, [5.52, 2.4, 0.0])
+    g.cyl(0.9, 1.1, 1.2, .Gold, [9.0, 1.4, 0.0], 8)
+    g
+}
+
+/// A pasar: an open hall of stalls under one long roof, sacks and crates.
+pub fn pasar(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 36.0
+    let depth: f64 = 24.0
+    g.piece([depth, 0.3, width], .Concrete, [0.0, 0.15, 0.0])
+    for a: u32 in 0..4 {
+        for b: u32 in 0..6 {
+            let x = -depth / 2.0 + 1.0 + a.to_f64() * ((depth - 2.0) / 3.0)
+            let z = -width / 2.0 + 1.0 + b.to_f64() * ((width - 2.0) / 5.0)
+            g.piece([0.5, 6.5, 0.5], .Steel, [x, 3.4, z])
+        }
+    }
+    let cover: Material = if seed > 0.5 { .Spandek } else { .Tin }
+    g.roof(depth + 3.0, width + 3.0, 5.5, true, cover, [0.0, 6.6, 0.0])
+    g.roof(depth * 0.5, width * 0.7, 2.4, false, .White, [0.0, 9.6, 0.0])
+    g.piece([0.4, 2.2, 14.0], board("PASAR RAKYAT", SIGNS[1]), [depth / 2.0 + 1.7, 7.4, 0.0])
+    // Stalls in rows: a counter, goods in colours, a tarp.
+    let goods: [Material; 5] = [.Red, .LeafLight, .Yellow, .Tarp(5), .Rust]
+    for row: u32 in 0..3 {
+        for k: u32 in 0..6 {
+            let x = -depth / 2.0 + 4.0 + row.to_f64() * 7.5
+            let z = -width / 2.0 + 3.5 + k.to_f64() * 5.8
+            g.piece([2.4, 0.9, 4.4], .Wood, [x, 0.75, z])
+            for n: u32 in 0..4 {
+                let across = (n % 2).to_f64() * 1.2 - 0.6
+                let along = (n / 2).to_f64() * 2.0 - 1.0
+                g.ball(0.38, goods[(row + k + n) % 5], [x + across, 1.45, z + along])
+            }
+            let shade = tarp(seed + row.to_f64() * 0.3 + k.to_f64() * 0.1, 3.0)
+            g.slab([3.0, 0.08, 4.6], shade, at([x + 0.3, 2.6, z]).about_z(-0.15))
+        }
+    }
+    g
+}
+
+/// A primary school: a long block with a corridor, a flag and a sign.
+pub fn sekolah(seed: f64) -> Model {
+    let g = Model.new()
+    let width: f64 = 32.0
+    let depth: f64 = 9.0
+    let front = depth / 2.0
+    g.piece([depth - 2.4, 3.6, width], white_or(seed, wall(seed, 14.0)), [-1.2, 1.8, 0.0])
+    g.roof(depth + 0.6, width + 0.6, 2.6, true, .TileDark, [0.0, 3.6, 0.0])
+    for k: u32 in 0..8 {
+        let z = -width / 2.0 + 2.0 + k.to_f64() * 4.0
+        g.piece([0.25, 3.6, 0.25], .White, [front - 0.2, 1.8, z])
+        g.piece([0.1, 1.1, 1.8], .Glass, [front - 2.38, 2.0, z + 1.6])
+        g.piece([0.1, 2.2, 0.9], .Tarp(0), [front - 2.38, 1.1, z + 0.2])
+    }
+    g.piece([2.4, 0.15, width], .Paving, [front - 1.2, 0.08, 0.0])
+    g.piece([0.2, 1.2, 8.0], board("SD NEGERI 1", SIGNS[0]), [front + 0.3, 4.4, 0.0])
+    g.piece([3.0, 0.5, 3.0], .White, [front + 6.0, 0.25, 0.0])
+    g.flag([front + 6.0, 0.5, 0.0], 9.0)
+    g
+}
+
+/// A puskesmas: a white clinic with a green band, a canopy and an ambulance bay.
+pub fn puskesmas() -> Model {
+    let g = Model.new()
+    g.piece([12.0, 7.0, 20.0], .White, [0.0, 3.5, 0.0])
+    g.piece([12.2, 0.7, 20.2], .Green, [0.0, 6.4, 0.0])
+    for y in [1.8f64, 5.0] {
+        for z in [-8.0f64, -4.0, 0.0, 4.0, 8.0] { g.piece([0.12, 1.4, 2.0], .Mirror, [6.02, y, z]) }
+    }
+    g.piece([4.0, 0.3, 7.0], .White, [8.0, 3.4, 0.0])
+    for z in [-3.0f64, 3.0] { g.piece([0.3, 3.4, 0.3], .White, [9.8, 1.7, z]) }
+    g.piece([0.2, 1.1, 8.0], board("PUSKESMAS", SIGNS[3]), [6.2, 7.6, 0.0])
+    g.piece([0.3, 1.4, 0.4], .Red, [10.1, 4.4, -2.6])
+    g.piece([0.3, 0.4, 1.4], .Red, [10.1, 4.4, -2.6])
+    g
+}
+
+/// An SPBU: a red-and-white canopy over pump islands, a price tower, a shop.
+pub fn spbu() -> Model {
+    let g = Model.new()
+    g.piece([26.0, 0.12, 30.0], .Concrete, [0.0, 0.06, 0.0])
+    for x in [-4.0f64, 4.0] {
+        for z in [-8.0f64, 0.0, 8.0] {
+            g.piece([1.2, 0.3, 4.0], .White, [x, 0.25, z])
+            g.piece([0.8, 1.8, 1.2], .White, [x, 1.2, z])
+            g.piece([0.82, 0.5, 1.22], .Red, [x, 1.9, z])
+            g.cyl(0.2, 0.2, 5.5, .White, [x, 2.85, z + 1.6], 6)
+        }
+    }
+    g.piece([14.0, 1.2, 24.0], .White, [0.0, 6.2, 0.0])
+    g.piece([14.1, 0.5, 24.1], .Red, [0.0, 6.6, 0.0])
+    g.piece([14.12, 0.2, 24.12], .Tarp(0), [0.0, 6.0, 0.0])
+    g.piece([8.0, 4.0, 10.0], .White, [-10.0, 2.0, 6.0])
+    g.piece([0.12, 2.6, 8.0], .Mirror, [-5.98, 1.5, 6.0])
+    // The price tower out front.
+    g.piece([0.8, 9.0, 2.6], .White, [11.0, 4.5, -12.0])
+    g.piece([0.9, 2.0, 2.7], board("SPBU", SIGNS[0]), [11.0, 8.0, -12.0])
+    let prices: [Material; 3] = [.Tarp(0), .Green, .Yellow]
+    for k: u32 in 0..3 {
+        g.piece([0.85, 0.8, 2.3], prices[k], [11.0, 2.0 + k.to_f64() * 1.2, -12.0])
+    }
+    g
+}
+
+/// A pos ronda: the neighbourhood watch hut on stilts, a kentongan hanging.
+pub fn pos_ronda(seed: f64) -> Model {
+    let g = Model.new()
+    for x in [-1.2f64, 1.2] {
+        for z in [-1.4f64, 1.4] { g.piece([0.18, 2.6, 0.18], .Wood, [x, 1.3, z]) }
+    }
+    g.piece([2.8, 0.15, 3.2], .Wood, [0.0, 0.6, 0.0])
+    g.piece([0.1, 0.9, 3.2], wall(seed, 15.0), [-1.3, 1.1, 0.0])
+    g.roof(3.4, 3.8, 1.0, false, if seed > 0.5 { .Tin } else { .Tile }, [0.0, 2.6, 0.0])
+    g.rod(0.12, 0.12, 0.9, .WoodDark, at([1.4, 1.8, 1.2]).about_z(0.1), 6)
+    g.piece([0.1, 0.4, 1.8], board("POS RONDA", NAVY), [1.4, 2.9, 0.0])
+    g
+}
+
+/// A gapura: the painted gate at a kampung's entrance, `width` across.
+pub fn gapura(seed: f64, width: f64) -> Model {
+    let g = Model.new()
+    for z in [-width / 2.0, width / 2.0] {
+        g.piece([0.9, 4.5, 0.9], .White, [0.0, 2.25, z])
+        g.piece([0.95, 0.5, 0.95], .Red, [0.0, 1.2, z])
+        g.piece([0.95, 0.5, 0.95], .Red, [0.0, 3.2, z])
+        g.roof(1.3, 1.3, 1.0, true, .Red, [0.0, 4.5, z])
+    }
+    let welcome = seed > 0.5
+    let name = if welcome { board("SELAMAT DATANG", SIGNS[0]) } else { board("RT 05 RW 03", SIGNS[1]) }
+    g.piece([0.5, 1.1, width], name, [0.0, 4.0, 0.0])
+    g.piece([0.4, 0.2, width + 1.0], .White, [0.0, 4.6, 0.0])
+    g
+}
+
+/// A tugu: an obelisk on a stepped plinth in a round pool, flowers around it.
+pub fn tugu() -> Model {
+    let g = Model.new()
+    g.cyl(11.0, 11.0, 0.4, .Grass, [0.0, 0.2, 0.0], 24)
+    g.cyl(8.0, 8.0, 0.6, .White, [0.0, 0.3, 0.0], 24)
+    g.cyl(7.4, 7.4, 0.62, .Water, [0.0, 0.32, 0.0], 24)
+    for k: u32 in 0..14 {
+        let turn = k.to_f64() / 14.0 * std.f64.TAU
+        let flower: Material = if k % 2 == 0 { .Tarp(4) } else { .Red }
+        g.ball(0.6, flower, [std.f64.cos(turn) * 9.5, 0.7, std.f64.sin(turn) * 9.5])
+    }
+    g.piece([4.0, 1.2, 4.0], .White, [0.0, 1.2, 0.0])
+    g.piece([3.0, 1.0, 3.0], .White, [0.0, 2.3, 0.0])
+    g.cyl(0.5, 1.2, 14.0, .White, [0.0, 9.8, 0.0], 4)
+    g.cyl(0.0, 0.5, 1.4, .Gold, [0.0, 17.5, 0.0], 4)
+    g.piece([3.1, 0.3, 3.1], .Gold, [0.0, 2.85, 0.0])
+    g
+}
+
+/// A pendopo: an open joglo pavilion on a stone floor.
+pub fn pendopo(seed: f64) -> Model {
+    let g = Model.new()
+    g.piece([14.0, 0.8, 14.0], .White, [0.0, 0.4, 0.0])
+    for i in [-1.0f64, 1.0] {
+        for j in [-1.0f64, 1.0] {
+            g.piece([0.4, 5.0, 0.4], .WoodDark, [i * 2.2, 3.2, j * 2.2])
+            g.piece([0.3, 3.4, 0.3], .Wood, [i * 5.6, 2.5, j * 5.6])
+        }
+    }
+    g.tajug(15.0, if seed > 0.5 { .TileDark } else { .Tile }, 4.2)
+    g
+}
+
+/// A painted line on the pitch, `size` along x and z.
+priv fn Model.chalk(mut g: Model, size: [f64; 2], x: f64, z: f64) {
+    g.piece([size[0], 0.12, size[1]], .Paint, [x, 0.07, z])
+}
+
+/// A lapangan: a football pitch with goals, the kampung's one open space.
+pub fn lapangan() -> Model {
+    let g = Model.new()
+    let length: f64 = 50.0
+    let width: f64 = 32.0
+    let goal = length / 2.0
+    g.piece([length + 4.0, 0.1, width + 4.0], .Field, [0.0, 0.05, 0.0])
+    for k: u32 in 0..6 {
+        let mown: Material = if k % 2 == 0 { .Grass } else { .Field }
+        let x = length / 12.0 - goal + k.to_f64() * length / 6.0
+        g.piece([length / 6.0, 0.11, width], mown, [x, 0.06, 0.0])
+    }
+    for z in [-width / 2.0, width / 2.0] { g.chalk([length, 0.2], 0.0, z) }
+    for x in [-goal, goal, 0.0] { g.chalk([0.2, width], x, 0.0) }
+    for side in [-1.0f64, 1.0] {
+        g.chalk([0.2, 14.0], side * (goal - 7.0), 0.0)
+        for z in [-7.0f64, 7.0] { g.chalk([7.0, 0.2], side * (goal - 3.5), z) }
+        let line = side * (goal + 0.1)
+        g.piece([0.15, 0.15, 7.4], .White, [line, 2.4, 0.0])
+        for z in [-3.6f64, 3.6] {
+            g.piece([0.15, 2.4, 0.15], .White, [line, 1.2, z])
+            g.span(vec(side * (goal + 1.2), 0.1, z), vec(line, 2.4, z), 0.05, .White)
+        }
+    }
+    g
+}

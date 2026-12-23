@@ -1,0 +1,50 @@
+// What every model of the catalogue keeps to.
+namespace draw.model.laws
+
+const SEEDS: [f64; 4] = [0.0, 0.31, 0.62, 0.93]
+
+priv fn corner(v: draw.model.Vertex) -> draw.model.Vec3 {
+    draw.model.vec(v.x.to_f64(), v.y.to_f64(), v.z.to_f64())
+}
+
+priv fn dot(a: draw.model.Vec3, b: draw.model.Vec3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+// A triangle wound the wrong way round is drawn as a hole. A pennant is a
+// three-sided cone shaded as a round one, so its normals look past its faces.
+test "every triangle of every model is wound the way its normals look" {
+    for kind in draw.model.Kind.values() {
+        if kind == .Bunting { continue }
+        for seed in SEEDS {
+            let built = draw.model.build(kind, seed, .None).built()
+            assert !built.meshes.is_empty()
+            for mesh in built.meshes {
+                assert mesh.at.len() == mesh.normals.len() && mesh.at.len() % 3 == 0
+                let k: u64 = 0
+                while k < mesh.at.len() {
+                    let a = corner(mesh.at[k])
+                    let way = corner(mesh.at[k + 1]).minus(a).cross(corner(mesh.at[k + 2]).minus(a))
+                    assert dot(way, corner(mesh.normals[k])) > 0.0
+                    k += 3
+                }
+            }
+        }
+    }
+}
+
+// The page asks for a model by its name on a shelf.
+test "every kind stands on one shelf under a name of its own" {
+    let names: Vec<str> = []
+    for kind in draw.model.Kind.values() {
+        let found: u32 = 0
+        for shelf in draw.model.shelves() {
+            for entry in shelf.models {
+                if entry.kind == kind {
+                    found += 1
+                    for name in names { assert name != entry.name }
+                    names.push(entry.name.clone())
+                }
+            }
+        }
+        assert found == 1
+    }
+}

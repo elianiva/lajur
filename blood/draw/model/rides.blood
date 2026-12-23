@@ -1,0 +1,112 @@
+// Vehicles the lab and the town show that the model does not drive: the
+// angkot, bajaj, becak and ojek of every Indonesian street. Noses face -z,
+// like the cars.
+namespace draw.model
+
+/// A pair of wheels, `x` metres either side of the middle, at each of `zs`.
+priv fn Model.axles(mut g: Model, radius: f64, x: f64, zs: [f64]) {
+    for z in zs {
+        for side in [-x, x] { g.wheel(radius, 0.22, [side, radius, z], 0.0) }
+    }
+}
+
+/// An angkot: a boxy minivan in its route colour, the route board on the roof.
+pub fn angkot(seed: f64) -> Model {
+    let g = Model.new()
+    let colours: [Material; 6] = [.Tarp(0), .Green, .Red, .Yellow, .Tarp(5), .Wall(5)]
+    let routes: [str; 5] = ["ADL", "AMG", "GML", "LDG", "T01"]
+    g.piece([1.7, 1.4, 4.2], pick(colours, seed, 3.0), [0.0, 1.15, 0.0])
+    g.piece([1.72, 0.55, 3.0], .Glass, [0.0, 1.5, 0.4])
+    g.piece([1.6, 0.5, 0.06], .Glass, [0.0, 1.45, -2.11])
+    g.piece([1.74, 0.16, 4.22], .White, [0.0, 0.95, 0.0])
+    g.piece([0.06, 1.0, 1.0], .Black, [0.86, 1.1, 1.4])
+    let route = board_in(pick(routes, seed, 1.0), NAVY, SIGNS[2])
+    g.slab([1.0, 0.3, 0.5], route, at([0.0, 2.0, -1.4]).about_y(std.f64.PI / 2.0))
+    for x in [-0.6f64, 0.6] { g.piece([0.3, 0.16, 0.06], .Lamp, [x, 0.95, -2.12]) }
+    g.axles(0.34, 0.78, [-1.4, 1.4])
+    g
+}
+
+/// A bajaj: the orange three-wheeler, a canvas cab, one wheel in front.
+pub fn bajaj(seed: f64) -> Model {
+    let g = Model.new()
+    let skin: Material = if seed > 0.3 { .Rust } else { .Tarp(0) }
+    g.piece([1.3, 0.6, 2.2], skin, [0.0, 0.75, 0.2])
+    g.piece([1.3, 0.12, 2.0], skin, [0.0, 1.85, 0.1])
+    for x in [-0.6f64, 0.6] { g.piece([0.08, 1.0, 0.08], .Black, [x, 1.35, -0.8]) }
+    g.piece([1.2, 0.6, 0.06], .Glass, [0.0, 1.4, -0.86])
+    for x in [-0.63f64, 0.63] { g.piece([0.06, 0.8, 1.2], .Black, [x, 1.4, 0.6]) }
+    g.wheel(0.25, 0.14, [0.0, 0.25, -1.0], 0.0)
+    g.axles(0.25, 0.55, [0.8])
+    g
+}
+
+/// A becak: the pedal rickshaw, the seat in front, a hood, the rider behind.
+pub fn becak(seed: f64) -> Model {
+    let g = Model.new()
+    let colours: [Material; 4] = [.Red, .Tarp(0), .Green, .Yellow]
+    let shirts: [Material; 3] = [.White, .Black, .Tarp(1)]
+    g.piece([1.1, 0.5, 0.9], pick(colours, seed, 5.0), [0.0, 0.75, -0.5])
+    g.piece([1.0, 0.1, 0.7], .Black, [0.0, 0.95, -0.45])
+    let hood = at([0.0, 1.2, -0.1]).about_z(std.f64.PI / 2.0)
+    g.put(tarp(seed, 7.0), hood, drum(0.55, 0.55, 1.1, 8, std.f64.PI))
+    g.piece([0.08, 0.08, 1.4], .Metal, [0.0, 0.55, 0.5])
+    g.piece([0.3, 0.06, 0.25], .Black, [0.0, 1.15, 1.0])
+    for x in [-0.5f64, 0.5] { g.wheel(0.3, 0.06, [x, 0.3, -0.4], 0.0) }
+    g.wheel(0.32, 0.06, [0.0, 0.32, 1.1], 0.0)
+    // The rider, pedalling.
+    g.piece([0.3, 0.5, 0.25], pick(shirts, seed, 9.0), [0.0, 1.45, 1.0])
+    g.head(0.16, .SkinDark, [0.0, 1.85, 1.0])
+    g.cyl(0.0, 0.32, 0.18, .Yellow, [0.0, 2.0, 1.0], 8)
+    g
+}
+
+/// An ojek: a motorbike with its rider in the app's green jacket and helmet.
+pub fn ojek(seed: f64) -> Model {
+    let g = motorbike(seed)
+    let jacket: Material = if seed > 0.4 { .Green } else if seed > 0.2 { .Black } else { .Yellow }
+    for x in [-0.14f64, 0.14] { g.piece([0.12, 0.5, 0.14], .Black, [x, 0.95, 0.0]) }
+    g.piece([0.4, 0.55, 0.3], jacket, [0.0, 1.35, 0.15])
+    for x in [-0.22f64, 0.22] { g.piece([0.1, 0.1, 0.5], jacket, [x, 1.4, -0.15]) }
+    g.head(0.2, jacket, [0.0, 1.8, 0.12])
+    g.piece([0.3, 0.1, 0.06], .Glass, [0.0, 1.78, -0.06])
+    // A passenger, or a box of deliveries.
+    if seed > 0.6 {
+        g.piece([0.38, 0.5, 0.28], tarp(seed, 2.0), [0.0, 1.35, 0.5])
+        g.head(0.19, .White, [0.0, 1.78, 0.5])
+    } else {
+        g.piece([0.45, 0.45, 0.45], jacket, [0.0, 1.15, 0.65])
+    }
+    g
+}
+
+/// A pickup with a load: sacks, a tarp, or a crate of bottles.
+pub fn pickup(seed: f64) -> Model {
+    let g = Model.new()
+    let colours: [Material; 4] = [.White, .Black, .Tarp(0), .Concrete]
+    let skin = pick(colours, seed, 4.0)
+    g.piece([1.8, 0.7, 4.6], skin, [0.0, 0.75, 0.0])
+    g.piece([1.7, 0.7, 1.4], skin, [0.0, 1.45, -1.0])
+    g.piece([1.72, 0.45, 1.0], .Glass, [0.0, 1.5, -1.2])
+    g.piece([1.7, 0.5, 2.2], .WoodDark, [0.0, 1.25, 1.2])
+    let load: Material = if seed > 0.5 { .Wood } else { tarp(seed, 6.0) }
+    for x in [-0.38f64, 0.38] {
+        for z in [0.6f64, 1.7] { g.piece([0.7, 0.45, 0.9], load, [x, 1.4, z]) }
+    }
+    g.axles(0.36, 0.84, [-1.5, 1.5])
+    g
+}
+
+/// A Metromini: the small orange-and-blue city bus, door open.
+pub fn metromini(seed: f64) -> Model {
+    let g = Model.new()
+    g.piece([2.2, 1.9, 7.6], if seed > 0.5 { .Rust } else { .Wall(0) }, [0.0, 1.45, 0.0])
+    g.piece([2.24, 0.25, 7.62], .Tarp(0), [0.0, 0.9, 0.0])
+    g.piece([2.24, 0.7, 6.0], .Glass, [0.0, 1.95, 0.5])
+    g.piece([2.0, 0.8, 0.06], .Glass, [0.0, 1.9, -3.81])
+    g.piece([0.06, 1.6, 0.9], .Black, [1.11, 1.2, -2.6])
+    g.piece([1.4, 0.3, 0.06], board_in("P 52", NAVY, SIGNS[2]), [0.0, 2.6, -3.82])
+    g.axles(0.42, 0.98, [-2.6, 2.4])
+    g.rod(0.1, 0.1, 0.4, .Black, at([-0.8, 0.4, 3.9]).about_x(std.f64.PI / 2.0), 6)
+    g
+}

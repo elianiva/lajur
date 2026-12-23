@@ -4,13 +4,12 @@ import { Hud } from "./hud.ts";
 import { Keyboard, type Command } from "./input.ts";
 import { Sound } from "./sound.ts";
 import { anyStreet, best, record, today } from "./best.ts";
-import { buildCar, PLAYER_COLOUR } from "./assets/cars.ts";
 import { Around } from "./render/around.ts";
 import { Route } from "./render/route.ts";
 import { Signal } from "./render/signal.ts";
 import { Stop } from "./render/stop.ts";
 import { Traffic } from "./render/traffic.ts";
-import { bodyLength, Shift, type Snapshot } from "./model/shift.ts";
+import { Shift, type Snapshot } from "./model/shift.ts";
 import { Ink, light, lookByKey, restyle } from "./render/look.ts";
 
 const VIEW_HEIGHT = 46;
@@ -89,8 +88,7 @@ class Run {
     this.route.sync(this.shift.plan());
     this.town = new Around(seed);
     scene.add(this.town.group);
-    const player = buildCar("Sedan", PLAYER_COLOUR, bodyLength("Sedan"));
-    this.traffic = new Traffic(this.route, player);
+    this.traffic = new Traffic(this.route);
     scene.add(this.traffic.group, this.stop.group, this.signal.group);
   }
 

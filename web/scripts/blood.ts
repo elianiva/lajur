@@ -1,6 +1,7 @@
 // Finds the Blood toolchain the same way for `vp dev`, `vp build` and the
 // `logic` / `laws` scripts, and reports clearly when it is missing.
 import { execFileSync } from "node:child_process";
+import { readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -32,20 +33,28 @@ export interface Built {
   output: string;
 }
 
+// Blood 0.0.19 writes an invalid wasm32 module for a plain `--dev` build.
+const FLAGS = { dev: ["--dev", "--opt", "1"], release: ["--release"] };
+
 /**
- * Compiles the model to the WebAssembly the page loads. `dev` builds in a
- * third of the time and runs slower. A failed check leaves the previous module
- * in place and answers the compiler's own message, so the dev server keeps
- * serving instead of dying on a half-written law.
+ * Compiles the model to the WebAssembly the page loads. `dev` rebuilds after an
+ * edit in under a second, `release` in a few. A failed build leaves the
+ * previous module in place and answers the compiler's own message, so the dev
+ * server keeps serving instead of dying on a half-written law.
  */
 export function buildLogic(mode: "dev" | "release" = "release"): Built {
-  const target = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", WASM];
+  const next = `${WASM}.next`;
+  const target = ["--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", next];
   try {
-    execFileSync(findBlood(), ["build", "page", `--${mode}`, ...target], {
+    execFileSync(findBlood(), ["build", "page", ...FLAGS[mode], ...target], {
       cwd: BLOOD_DIR,
       stdio: "pipe",
       encoding: "utf8",
     });
+    if (!WebAssembly.validate(readFileSync(next))) {
+      return { ok: false, output: `Blood wrote an invalid WebAssembly module: ${next}` };
+    }
+    renameSync(next, WASM);
     return { ok: true, output: "" };
   } catch (error) {
     const failed = error as { stdout?: string; stderr?: string; message: string };

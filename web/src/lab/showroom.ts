@@ -1,43 +1,7 @@
 import * as THREE from "three";
-import { bodyLength, type Body } from "../model/shift.ts";
-import { gudang, house, mal, rusun, apartemen, kantor } from "../assets/buildings.ts";
-import { buildCar, trafficColour } from "../assets/cars.ts";
-import {
-  flag,
-  gapura,
-  gereja,
-  klenteng,
-  lapangan,
-  masjid,
-  masjidJawa,
-  pasar,
-  pendopo,
-  posRonda,
-  puskesmas,
-  sekolah,
-  spbu,
-  tugu,
-} from "../assets/civic.ts";
+import type { Body } from "../model/shift.ts";
+import { build, flag, pennants, trafficCar } from "../assets/models.ts";
 import { bake, mats, piece, roofs, span, tarps } from "../assets/kit.ts";
-import { anak, ibu, pedagang, pejalan } from "../assets/people.ts";
-import { angkot, bajaj, becak, metromini, ojek, pickup } from "../assets/rides.ts";
-import {
-  addBunting,
-  baliho,
-  cart,
-  gerobak,
-  halte,
-  lampu,
-  lampuMerah,
-  motorbike,
-  payung,
-  pot,
-  powerPole,
-  tenda,
-  tong,
-  umbul,
-} from "../assets/street.ts";
-import { beringin, flamboyan, kamboja, palm, semak } from "../assets/trees.ts";
 import { random, type View } from "./view.ts";
 import {
   HX,
@@ -124,7 +88,7 @@ export function showroomView(seed: number): View {
   const free = (rect: Rect) => !wet(rect) && !reserved.some((other) => overlaps(rect, other));
   const tree = (x: number, z: number, kinds = STREET_TREES) => {
     const kind = kinds[Math.floor(roll() * kinds.length)]!;
-    add(kind(roll()), x, 0, z, roll() * 6);
+    add(build(kind, roll()), x, 0, z, roll() * 6);
   };
 
   // --- ground, river and the diorama's edge ------------------------------------
@@ -295,10 +259,10 @@ export function showroomView(seed: number): View {
         for (let s = a + 6; s < b - 4; s += 10) {
           const [x, z] = road.axis === "x" ? [s, road.at] : [road.at, s];
           if (Math.abs(x - riverX(z)) < WALL + 2) continue;
-          if (Math.floor(s / 10) % 2) add(palm(roll()), x, 0.36, z, roll() * 6);
+          if (Math.floor(s / 10) % 2) add(build("Kelapa", roll()), x, 0.36, z, roll() * 6);
           else {
-            add(lampu(), x, 0.36, z, Math.PI / 2);
-            add(lampu(), x, 0.36, z, -Math.PI / 2);
+            add(build("Lampu", 0), x, 0.36, z, Math.PI / 2);
+            add(build("Lampu", 0), x, 0.36, z, -Math.PI / 2);
           }
         }
       }
@@ -359,10 +323,10 @@ export function showroomView(seed: number): View {
       const z = a.at;
       const ox = b.half + b.walk - 0.6;
       const oz = a.half + a.walk - 0.6;
-      add(lampuMerah(roll()), x - ox, 0.2, z - oz, front(0, 1));
-      add(lampuMerah(roll()), x + ox, 0.2, z + oz, front(0, -1));
-      add(lampuMerah(roll()), x + ox, 0.2, z - oz, front(-1, 0));
-      add(lampuMerah(roll()), x - ox, 0.2, z + oz, front(1, 0));
+      add(build("Lampu merah", roll()), x - ox, 0.2, z - oz, front(0, 1));
+      add(build("Lampu merah", roll()), x + ox, 0.2, z + oz, front(0, -1));
+      add(build("Lampu merah", roll()), x + ox, 0.2, z - oz, front(-1, 0));
+      add(build("Lampu merah", roll()), x - ox, 0.2, z + oz, front(1, 0));
       reserved.push({ x0: x - ox - 4, x1: x + ox + 4, z0: z - oz - 4, z1: z + oz + 4 });
     }
   }
@@ -371,7 +335,7 @@ export function showroomView(seed: number): View {
 
   // The alun-alun: a square of grass with two fenced banyans, the masjid agung
   // on its west side.
-  landmark(masjid(0.3 + roll() * 0.2), -88, -37, front(1, 0));
+  landmark(build("Masjid", 0.3 + roll() * 0.2), -88, -37, front(1, 0));
   {
     const square = { x0: -70, x1: -47, z0: -62, z1: -13 };
     const cx = (square.x0 + square.x1) / 2;
@@ -380,7 +344,7 @@ export function showroomView(seed: number): View {
     piece(still, [square.x1 - square.x0, 0.14, 2.4], mats.paving, [cx, 0.07, cz]);
     piece(still, [2.4, 0.14, square.z1 - square.z0], mats.paving, [cx, 0.07, cz]);
     for (const dz of [-12, 12]) {
-      add(beringin(roll()), cx, 0, cz + dz);
+      add(build("Beringin", roll()), cx, 0, cz + dz);
       for (let k = 0; k < 16; k += 1) {
         const angle = (k / 16) * Math.PI * 2;
         piece(still, [0.15, 1, 0.15], mats.white, [
@@ -390,16 +354,22 @@ export function showroomView(seed: number): View {
         ]);
       }
     }
-    flag(still, [cx, 0, cz], 12);
+    add(flag(12), cx, 0, cz);
     for (let k = 0; k < 3; k += 1)
-      add(tenda(roll()), square.x0 + 5 + k * 7, 0, square.z0 + 3, front(0, -1));
+      add(build("Tenda", roll()), square.x0 + 5 + k * 7, 0, square.z0 + 3, front(0, -1));
     for (let k = 0; k < 14; k += 1) {
       const z = square.z0 + 2 + k * 3.5;
-      add(k % 3 ? gerobak(roll()) : payung(roll()), square.x1 - 1, 0, z, front(-1, 0));
-      add(k % 2 ? kamboja(roll()) : flamboyan(roll()), square.x0 + 1.5, 0, z);
+      add(
+        k % 3 ? build("Gerobak", roll()) : build("Payung", roll()),
+        square.x1 - 1,
+        0,
+        z,
+        front(-1, 0),
+      );
+      add(k % 2 ? build("Kamboja", roll()) : build("Flamboyan", roll()), square.x0 + 1.5, 0, z);
     }
     for (let k = 0; k < 40; k += 1) {
-      const person = [pejalan, ibu, anak, pedagang][k % 4]!(roll());
+      const person = build(["Pejalan", "Ibu", "Anak", "Pedagang"][k % 4]!, roll());
       add(
         person,
         square.x0 + 3 + roll() * (square.x1 - square.x0 - 6),
@@ -411,39 +381,39 @@ export function showroomView(seed: number): View {
     reserved.push({ x0: square.x0 - 2, x1: square.x1 + 2, z0: square.z0 - 2, z1: square.z1 + 2 });
   }
 
-  landmark(pasar(roll()), -72, 27, front(0, -1));
-  for (let k = 0; k < 6; k += 1) add(angkot(roll()), -86 + k * 5.2, 0.2, 8.9, nose(1, 0));
+  landmark(build("Pasar", roll()), -72, 27, front(0, -1));
+  for (let k = 0; k < 6; k += 1) add(build("Angkot", roll()), -86 + k * 5.2, 0.2, 8.9, nose(1, 0));
   for (let k = 0; k < 18; k += 1) {
     add(
-      [pejalan, ibu, pedagang][k % 3]!(roll()),
+      build(["Pejalan", "Ibu", "Pedagang"][k % 3]!, roll()),
       -88 + roll() * 32,
       0.3,
       15 + roll() * 22,
       roll() * 6,
     );
   }
-  landmark(klenteng(roll()), -55, 53, front(1, 0));
-  landmark(sekolah(roll()), -129, 40, front(1, 0));
+  landmark(build("Klenteng", roll()), -55, 53, front(1, 0));
+  landmark(build("Sekolah", roll()), -129, 40, front(1, 0));
   for (let k = 0; k < 16; k += 1)
-    add(anak(roll()), -119 + roll() * 6, 0, 26 + roll() * 28, roll() * 6);
-  landmark(lapangan(), -140, -37, 0);
+    add(build("Anak", roll()), -119 + roll() * 6, 0, 26 + roll() * 28, roll() * 6);
+  landmark(build("Lapangan", 0), -140, -37, 0);
   for (let k = 0; k < 14; k += 1)
-    add(anak(roll()), -160 + roll() * 40, 0.1, -50 + roll() * 26, roll() * 6);
-  landmark(puskesmas(), -24, -52, front(-1, 0));
-  landmark(spbu(), 136, 26, front(0, -1));
-  landmark(mal(roll()), 138, -38, front(0, 1));
-  landmark(kantor(0.2 + roll() * 0.3), 82, -50, front(-1, 0));
-  landmark(kantor(0.6 + roll() * 0.4), 82, -24, front(-1, 0));
-  landmark(apartemen(roll()), 124, -98, front(0, 1));
-  landmark(apartemen(roll()), 153, -98, front(0, 1));
-  landmark(rusun(roll()), 77, 25, front(1, 0));
-  landmark(rusun(roll()), 77, 55, front(1, 0));
-  landmark(gereja(roll()), 136, 100, front(0, -1));
-  landmark(tugu(), 82, 100, 0);
-  landmark(masjidJawa(roll()), 51, -98, front(-1, 0));
-  landmark(pendopo(roll()), -142, 100, front(0, -1));
-  landmark(gudang(roll()), -152, -97, front(0, 1));
-  landmark(gudang(roll()), -128, -97, front(0, 1), 0.5);
+    add(build("Anak", roll()), -160 + roll() * 40, 0.1, -50 + roll() * 26, roll() * 6);
+  landmark(build("Puskesmas", 0), -24, -52, front(-1, 0));
+  landmark(build("SPBU", 0), 136, 26, front(0, -1));
+  landmark(build("Mal", roll()), 138, -38, front(0, 1));
+  landmark(build("Kantor", 0.2 + roll() * 0.3), 82, -50, front(-1, 0));
+  landmark(build("Kantor", 0.6 + roll() * 0.4), 82, -24, front(-1, 0));
+  landmark(build("Apartemen", roll()), 124, -98, front(0, 1));
+  landmark(build("Apartemen", roll()), 153, -98, front(0, 1));
+  landmark(build("Rusun", roll()), 77, 25, front(1, 0));
+  landmark(build("Rusun", roll()), 77, 55, front(1, 0));
+  landmark(build("Gereja", roll()), 136, 100, front(0, -1));
+  landmark(build("Tugu", 0), 82, 100, 0);
+  landmark(build("Masjid Jawa", roll()), 51, -98, front(-1, 0));
+  landmark(build("Pendopo", roll()), -142, 100, front(0, -1));
+  landmark(build("Gudang", roll()), -152, -97, front(0, 1));
+  landmark(build("Gudang", roll()), -128, -97, front(0, 1), 0.5);
 
   // --- blocks ------------------------------------------------------------------
 
@@ -482,7 +452,10 @@ export function showroomView(seed: number): View {
 
       // Too big for what is left: squeeze in a narrow house instead.
       if (!fits() && end - cursor > 5) {
-        built = shop(house(roll(), Math.min(5 + roll() * 2, end - cursor - 1), depth - 0.6), 0.2);
+        built = shop(
+          build("Rumah", roll(), Math.min(5 + roll() * 2, end - cursor - 1), depth - 0.6),
+          0.2,
+        );
         bounds = new THREE.Box3().setFromObject(built.object);
         width = bounds.max.z - bounds.min.z;
       }
@@ -532,19 +505,19 @@ export function showroomView(seed: number): View {
           const t = cursor + 0.8 + n * 0.9;
           if (t > cursor + width) break;
           const [x, z] = alongX ? [t, frontEdge + fz * out] : [frontEdge + fx * out, t];
-          add(motorbike(roll()), x, 0.2, z, nose(fx, fz) + (roll() - 0.5) * 0.4);
+          add(build("Motor", roll()), x, 0.2, z, nose(fx, fz) + (roll() - 0.5) * 0.4);
         }
         if (roll() < 0.35) {
           const t = cursor + width - 1;
           const [x, z] = alongX ? [t, frontEdge + fz * out] : [frontEdge + fx * out, t];
-          const stall = [gerobak, payung, cart, tong, pot][Math.floor(roll() * 5)]!;
-          add(stall(roll()), x, 0.2, z, yaw + Math.PI);
+          const stall = ["Gerobak", "Payung", "Cart", "Tong", "Pot"][Math.floor(roll() * 5)]!;
+          add(build(stall, roll()), x, 0.2, z, yaw + Math.PI);
         }
         if (roll() < 0.5) {
           const t = cursor + roll() * width;
           const [x, z] = alongX ? [t, frontEdge + fz * out * 0.6] : [frontEdge + fx * out * 0.6, t];
           add(
-            [pejalan, ibu, anak][Math.floor(roll() * 3)]!(roll()),
+            build(["Pejalan", "Ibu", "Anak"][Math.floor(roll() * 3)]!, roll()),
             x,
             0.2,
             z,
@@ -554,7 +527,13 @@ export function showroomView(seed: number): View {
       } else if (!road && roll() < 0.3) {
         const t = cursor + 0.6 + roll() * (width - 1.2);
         const [x, z] = alongX ? [t, frontEdge + fz * 1.2] : [frontEdge + fx * 1.2, t];
-        add(roll() > 0.5 ? motorbike(roll()) : pot(roll()), x, 0, z, yaw + Math.PI / 2);
+        add(
+          roll() > 0.5 ? build("Motor", roll()) : build("Pot", roll()),
+          x,
+          0,
+          z,
+          yaw + Math.PI / 2,
+        );
       }
 
       // Leave the roofs' overhangs room, so neighbours meet without overlapping.
@@ -609,14 +588,15 @@ export function showroomView(seed: number): View {
           if (!wet(cell, -BANK + WALL) && !reserved.some((other) => overlaps(cell, other))) {
             piece(still, [next - x, 0.06, 2.6], mats.concrete, [(x + next) / 2, 0.03, gz]);
             if (roll() > 0.55)
-              addBunting(
-                still,
-                new THREE.Vector3(x, 3.6, gz - 1.3),
-                new THREE.Vector3(next, 3.6, gz + 1.3),
+              still.add(
+                pennants(
+                  new THREE.Vector3(x, 3.6, gz - 1.3),
+                  new THREE.Vector3(next, 3.6, gz + 1.3),
+                ),
               );
             if (roll() > 0.82)
               add(
-                [motorbike, pot, tong][Math.floor(roll() * 3)]!(roll()),
+                build(["Motor", "Pot", "Tong"][Math.floor(roll() * 3)]!, roll()),
                 (x + next) / 2,
                 0.06,
                 gz + (roll() - 0.5) * 1.2,
@@ -624,7 +604,7 @@ export function showroomView(seed: number): View {
               );
             if (roll() > 0.75)
               add(
-                [pejalan, ibu, anak][Math.floor(roll() * 3)]!(roll()),
+                build(["Pejalan", "Ibu", "Anak"][Math.floor(roll() * 3)]!, roll()),
                 (x + next) / 2,
                 0.06,
                 gz,
@@ -641,8 +621,9 @@ export function showroomView(seed: number): View {
           const gx = edge(cut, sign) + sign * 0.6;
           const spot = { x0: gx - 1, x1: gx + 1, z0: gz - 4, z1: gz + 4 };
           if (wet(spot) || reserved.some((other) => overlaps(spot, other))) continue;
-          add(gapura(roll(), 3.6), gx, 0, gz, front(-sign, 0));
-          if (roll() > 0.5) add(posRonda(roll()), gx + sign * 2.4, 0, gz + 3.6, front(-sign, 0));
+          add(build("Gapura", roll(), 3.6), gx, 0, gz, front(-sign, 0));
+          if (roll() > 0.5)
+            add(build("Pos ronda", roll()), gx + sign * 2.4, 0, gz + 3.6, front(-sign, 0));
         }
       }
 
@@ -681,13 +662,13 @@ export function showroomView(seed: number): View {
           const l = road.at + side * (road.half + road.walk - 0.9);
           const spot = { x0: s - 4, x1: s + 4, z0: l - 1, z1: l + 1 };
           if (wet(spot) || reserved.some((other) => overlaps(spot, other))) continue;
-          if ((s / 46 + side) % 2) add(halte(roll()), s, 0.2, l, front(0, -side));
-          else add(umbul(roll()), s, 0.2, l, front(0, -side));
+          if ((s / 46 + side) % 2) add(build("Halte", roll()), s, 0.2, l, front(0, -side));
+          else add(build("Umbul-umbul", roll()), s, 0.2, l, front(0, -side));
         }
       }
       for (let s = -limit + 40; s < limit; s += 70) {
         const l = road.at + (road.half + road.walk + 3);
-        add(baliho(roll()), s, 0, l + 4, front(0, -1));
+        add(build("Baliho", roll()), s, 0, l + 4, front(0, -1));
       }
       continue;
     }
@@ -702,7 +683,7 @@ export function showroomView(seed: number): View {
         poles.push(new THREE.Vector3(Number.NaN, 0, 0));
         continue;
       }
-      add(powerPole(), x, 0.2, z, road.axis === "x" ? 0 : Math.PI / 2);
+      add(build("Power pole", 0), x, 0.2, z, road.axis === "x" ? 0 : Math.PI / 2);
       poles.push(new THREE.Vector3(x, 0, z));
     }
     for (let k = 0; k + 1 < poles.length; k += 1) {
@@ -732,7 +713,7 @@ export function showroomView(seed: number): View {
           road.axis === "x"
             ? new THREE.Vector3(0, 0, 2 * lateral)
             : new THREE.Vector3(2 * lateral, 0, 0);
-        addBunting(still, a.clone().setY(5.2), b.clone().add(across).setY(5.2));
+        still.add(pennants(a.clone().setY(5.2), b.clone().add(across).setY(5.2)));
       }
     }
   }
@@ -748,8 +729,14 @@ export function showroomView(seed: number): View {
       )
         continue;
       if (roll() > 0.5)
-        add(semak(roll(), 2.5), x, 0, z, Math.PI / 2 + Math.atan2(1, (13 * Math.cos(z / 34)) / 34));
-      else add(pejalan(roll()), riverX(z) + side * (WALL + 1.5), 0.04, z, roll() * 6);
+        add(
+          build("Semak", roll(), 2.5),
+          x,
+          0,
+          z,
+          Math.PI / 2 + Math.atan2(1, (13 * Math.cos(z / 34)) / 34),
+        );
+      else add(build("Pejalan", roll()), riverX(z) + side * (WALL + 1.5), 0.04, z, roll() * 6);
     }
   }
 
@@ -804,10 +791,10 @@ export function showroomView(seed: number): View {
   // Vehicle kinds by road, by weight. Each entry builds a variant lazily.
   const variants = new Map<string, Variant>();
   const CAPACITY = 160;
-  const make = (key: string, build: () => THREE.Object3D) => {
+  const make = (key: string, object: () => THREE.Object3D) => {
     let found = variants.get(key);
     if (!found) {
-      found = variant(build(), CAPACITY);
+      found = variant(object(), CAPACITY);
       variants.set(key, found);
       for (const mesh of found.meshes) group.add(mesh);
     }
@@ -816,46 +803,43 @@ export function showroomView(seed: number): View {
   const car = () => {
     const body = BODIES[Math.floor(roll() * BODIES.length)]!;
     const colour = Math.floor(roll() * 5);
-    return make(
-      `car:${body}:${colour}`,
-      () => buildCar(body, trafficColour(colour * 2 + 1), bodyLength(body)).group,
-    );
+    return make(`car:${body}:${colour}`, () => trafficCar(body, colour * 2 + 1).group);
   };
-  const ride = (name: string, build: (seed: number) => THREE.Object3D, kinds = 3) => {
+  const ride = (name: string, kinds = 3) => {
     const which = Math.floor(roll() * kinds);
-    return make(`${name}:${which}`, () => build((which + 0.5) / kinds));
+    return make(`${name}:${which}`, () => build(name, (which + 0.5) / kinds));
   };
   const MIX: Record<Kind, [number, () => Variant][]> = {
     raya: [
       [5, car],
-      [3, () => ride("ojek", ojek, 4)],
-      [1.6, () => ride("motor", motorbike, 4)],
-      [0.9, () => ride("angkot", angkot, 4)],
-      [0.4, () => ride("metromini", metromini, 2)],
-      [0.4, () => ride("pickup", pickup, 2)],
+      [3, () => ride("Ojek", 4)],
+      [1.6, () => ride("Motor", 4)],
+      [0.9, () => ride("Angkot", 4)],
+      [0.4, () => ride("Metromini", 2)],
+      [0.4, () => ride("Pickup", 2)],
     ],
     jalan: [
       [3, car],
-      [3, () => ride("ojek", ojek, 4)],
-      [2, () => ride("motor", motorbike, 4)],
-      [1.2, () => ride("angkot", angkot, 4)],
-      [0.5, () => ride("bajaj", bajaj, 2)],
-      [0.4, () => ride("pickup", pickup, 2)],
+      [3, () => ride("Ojek", 4)],
+      [2, () => ride("Motor", 4)],
+      [1.2, () => ride("Angkot", 4)],
+      [0.5, () => ride("Bajaj", 2)],
+      [0.4, () => ride("Pickup", 2)],
     ],
     lokal: [
-      [4, () => ride("motor", motorbike, 4)],
-      [2, () => ride("ojek", ojek, 4)],
-      [1, () => ride("becak", becak, 3)],
-      [0.7, () => ride("bajaj", bajaj, 2)],
-      [0.6, () => ride("angkot", angkot, 4)],
+      [4, () => ride("Motor", 4)],
+      [2, () => ride("Ojek", 4)],
+      [1, () => ride("Becak", 3)],
+      [0.7, () => ride("Bajaj", 2)],
+      [0.6, () => ride("Angkot", 4)],
       [0.5, car],
     ],
   };
   const WALKERS: [number, () => Variant][] = [
-    [3, () => ride("pejalan", pejalan, 6)],
-    [2, () => ride("ibu", ibu, 4)],
-    [1.2, () => ride("anak", anak, 3)],
-    [0.6, () => ride("pedagang", pedagang, 2)],
+    [3, () => ride("Pejalan", 6)],
+    [2, () => ride("Ibu", 4)],
+    [1.2, () => ride("Anak", 3)],
+    [0.6, () => ride("Pedagang", 2)],
   ];
 
   const movers: Mover[] = [];

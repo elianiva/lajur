@@ -1,0 +1,75 @@
+// Chunky toy people, about 1.6 m, facing +x. Read at a glance from the sky.
+namespace draw.model
+
+priv fn cloth(seed: f64, salt: f64) -> Material {
+    let n = pick_at(12, seed, salt).to_u32()
+    match n {
+        6 => .White
+        7 => .Black
+        _ => if n < 6 { .Tarp(n) } else { .Wall(n - 8) }
+    }
+}
+
+priv fn figure(seed: f64) -> Model {
+    let g = Model.new()
+    let shirt = cloth(seed, 3.0)
+    let trousers: [Material; 4] = [.Black, .Tarp(0), .WoodDark, .Concrete]
+    for z in [-0.11f64, 0.11] {
+        g.piece([0.18, 0.75, 0.16], pick(trousers, seed, 5.0), [0.0, 0.38, z])
+    }
+    g.piece([0.3, 0.62, 0.48], shirt, [0.0, 1.06, 0.0])
+    for z in [-0.3f64, 0.3] { g.piece([0.14, 0.55, 0.12], shirt, [0.0, 1.05, z]) }
+    g.head(0.2, if frac(seed * 7.0) > 0.5 { .Skin } else { .SkinDark }, [0.0, 1.56, 0.0])
+    g
+}
+
+/// Hair, or a jilbab, on a head of `radius` at height `y`.
+priv fn Model.cover(mut g: Model, radius: f64, material: Material, x: f64, y: f64, tall: f64) {
+    g.put(material, at([x, y, 0.0]).scaled([1.0, tall, 1.0]), smooth_ball(radius))
+}
+
+/// A passer-by in a bright shirt.
+pub fn pejalan(seed: f64) -> Model {
+    let g = figure(seed)
+    g.cover(0.21, .Hair, -0.03, 1.62, 0.6)
+    g
+}
+
+/// An ibu in a jilbab and a long skirt, carrying a basket.
+pub fn ibu(seed: f64) -> Model {
+    let g = figure(seed)
+    let scarves: [Material; 5] = [.Tarp(4), .Tarp(5), .White, .Green, .Wall(6)]
+    let scarf = pick(scarves, seed, 7.0)
+    g.piece([0.42, 0.8, 0.5], cloth(seed, 11.0), [0.0, 0.4, 0.0])
+    g.cover(0.24, scarf, -0.02, 1.6, 1.05)
+    g.cyl(0.32, 0.2, 0.3, scarf, [0.0, 1.3, 0.0], 8)
+    g.cyl(0.22, 0.18, 0.25, .Wood, [0.05, 0.85, 0.42], 8)
+    g
+}
+
+/// A pedagang under a caping, a pikulan across the shoulders.
+pub fn pedagang(seed: f64) -> Model {
+    let g = figure(seed)
+    let goods: [Material; 3] = [.Red, .LeafLight, .Yellow]
+    g.cyl(0.0, 0.45, 0.28, .Yellow, [0.0, 1.78, 0.0], 10)
+    g.piece([0.06, 0.06, 2.0], .Wood, [0.0, 1.4, 0.0])
+    for z in [-0.95f64, 0.95] {
+        g.cyl(0.02, 0.02, 0.6, .Wire, [0.0, 1.1, z], 3)
+        g.cyl(0.3, 0.24, 0.35, .Wood, [0.0, 0.65, z], 8)
+        g.ball(0.18, pick(goods, seed + z, 3.0), [0.0, 0.88, z])
+    }
+    g
+}
+
+/// A schoolkid in the red-and-white uniform.
+pub fn anak(seed: f64) -> Model {
+    let g = Model.new()
+    let skin: Material = if seed > 0.5 { .Skin } else { .SkinDark }
+    for z in [-0.09f64, 0.09] { g.piece([0.14, 0.5, 0.12], skin, [0.0, 0.25, z]) }
+    g.piece([0.26, 0.3, 0.38], .Red, [0.0, 0.6, 0.0])
+    g.piece([0.26, 0.42, 0.38], .White, [0.0, 0.95, 0.0])
+    g.piece([0.22, 0.4, 0.34], tarp(seed, 9.0), [-0.22, 0.95, 0.0])
+    g.head(0.18, skin, [0.0, 1.32, 0.0])
+    g.cover(0.19, .Hair, -0.03, 1.37, 0.6)
+    g
+}

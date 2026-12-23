@@ -1,0 +1,105 @@
+// The cars the game drives and meets.
+//
+// Shape, colour and proportions only: where a car is and every rule about it
+// come from `game.drive`, which also gives the length a crash is judged by.
+namespace draw.model
+
+const PLAYER: u32 = 0xe0392b
+const TRAFFIC: [u32; 9] = [
+    0x3f8cff,
+    0xffc93c,
+    0xf7f4ea,
+    0x22c3a6,
+    0xa070ff,
+    0x52c75a,
+    0xff8a3d,
+    0xff6fa8,
+    0x5ad1ff,
+]
+
+/// A traffic car, by its colour's number.
+pub fn traffic_car(body: game.drive.Body, colour: u32) -> Model {
+    car(body, TRAFFIC[colour.to_u64() % TRAFFIC.len()])
+}
+
+pub fn player_car() -> Model { car(.Sedan, PLAYER) }
+
+/// Tyres `x` metres either side of the middle at each of `zs`.
+priv fn Model.tyres(mut g: Model, x: f64, zs: [f64]) {
+    for z in zs {
+        for side in [-x, x] {
+            let at = [side, 0.34, z]
+            g.rims.push(Rim { radius: 0.34, width: 0.26, sides: 8, material: .CarTyre, at, yaw: 0.0 })
+        }
+    }
+}
+
+/// A pair of lights, `x` metres either side of the middle.
+priv fn Model.lights(mut g: Model, size: [f64; 2], material: Material, x: f64, y: f64, z: f64) {
+    for side in [-x, x] { g.piece([size[0], size[1], 0.06], material, [side, y, z]) }
+}
+
+priv fn car(body: game.drive.Body, colour: u32) -> Model {
+    let g = Model.new()
+    let length = game.drive.body_length(body).to_f64() / 100.0
+    let half = length / 2.0
+    let tail = half + 0.01
+    let skin: Material = .Car(colour)
+    // How wide the bumpers are.
+    let width: f64 = 1.9
+    match body {
+        .Sedan | .Taxi => {
+            let taxi = body is .Taxi
+            let hull: Material = if taxi { .Car(0xe4b33c) } else { skin }
+            g.piece([1.84, 0.62, length], hull, [0.0, 0.64, 0.0])
+            g.piece([1.66, 0.54, length * 0.48], .CarGlass, [0.0, 1.16, 0.18])
+            g.piece([1.7, 0.12, length * 0.5], hull, [0.0, 1.47, 0.18])
+            if taxi {
+                g.piece([0.62, 0.2, 0.32], .Car(0xfff3c4), [0.0, 1.63, 0.1])
+                for x in [-0.5f64, 0.5] { g.piece([0.16, 0.06, 0.3], .CarTail, [x, 0.78, tail]) }
+            } else {
+                g.lights([0.5, 0.12], .CarTail, 0.56, 0.78, tail)
+                g.lights([0.44, 0.14], .CarBeam, 0.56, 0.72, -tail)
+            }
+            g.tyres(0.84, [length * 0.32, -length * 0.32])
+        }
+        .Hatch => {
+            g.piece([1.78, 0.66, length], skin, [0.0, 0.66, 0.0])
+            g.piece([1.62, 0.62, length * 0.58], .CarGlass, [0.0, 1.2, 0.32])
+            g.piece([1.66, 0.12, length * 0.6], skin, [0.0, 1.55, 0.32])
+            g.lights([0.46, 0.16], .CarTail, 0.56, 0.86, tail)
+            g.tyres(0.82, [length * 0.31, -length * 0.31])
+        }
+        .Van => {
+            g.piece([1.94, 1.12, length], skin, [0.0, 0.9, 0.0])
+            g.piece([1.82, 0.52, length * 0.22], .CarGlass, [0.0, 1.32, -length * 0.36])
+            g.piece([1.7, 0.1, length * 0.8], .Car(0xf0ede2), [0.0, 1.48, 0.06])
+            g.lights([0.4, 0.24], .CarTail, 0.66, 1.0, tail)
+            g.tyres(0.88, [length * 0.33, -length * 0.33])
+        }
+        .Bus => {
+            width = 2.4
+            g.piece([2.36, 1.5, length], skin, [0.0, 1.12, 0.0])
+            g.piece([2.4, 0.62, length * 0.82], .CarGlass, [0.0, 1.72, 0.1])
+            g.piece([2.3, 0.1, length * 0.86], .Car(0xf2efe4), [0.0, 2.06, 0.1])
+            g.piece([0.9, 0.5, 0.06], .CarGlass, [0.0, 1.6, -tail])
+            g.lights([0.3, 0.3], .CarTail, 0.86, 0.8, tail)
+            g.tyres(1.06, [length * 0.32, length * 0.12, -length * 0.28])
+        }
+        .Truck => {
+            width = 2.2
+            let cab = length * 0.36
+            let bed = length - cab - 0.2
+            g.piece([2.16, 1.34, cab], skin, [0.0, 1.0, cab / 2.0 - half])
+            g.piece([2.0, 0.5, cab * 0.5], .CarGlass, [0.0, 1.36, cab * 0.34 - half])
+            g.piece([2.16, 0.9, bed], .Car(0xcfc7b4), [0.0, 1.22, cab / 2.0 + 0.1])
+            g.piece([2.2, 0.14, bed], skin, [0.0, 1.72, cab / 2.0 + 0.1])
+            g.lights([0.34, 0.28], .CarTail, 0.8, 1.0, tail)
+            g.tyres(0.92, [-length * 0.34, length * 0.28, length * 0.4])
+        }
+        .Bike => return motorbike(0.0)
+    }
+    // Bumpers front and back: the ink reads them as one silhouette.
+    for z in [-half, half] { g.piece([width, 0.22, 0.22], .CarTrim, [0.0, 0.42, z]) }
+    g
+}

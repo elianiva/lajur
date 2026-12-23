@@ -24,7 +24,7 @@ dist-ssr
 *.sw?
 
 # Compiled from ../blood by `vp dev`, `vp build` and `vp run logic`
-src/model/lajur.wasm
+src/model/lajur.wasm*
 
 # Orb state (portal manifests) written by `amp orb service`.
 .amp/

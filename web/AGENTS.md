@@ -39,6 +39,10 @@ release. Add a tool name to select part of the graph. For example, run
   junction, blocks, pavement, split. A layer imports only those before it.
 - `../blood/draw/` makes a cell ready to draw: `ground.blood` its triangles,
   `cell.blood` where each building and tree stands. `src/world/drawn.ts` reads it.
+- `../blood/draw/model/` builds the models. `paint.blood` holds every material and
+  its colour, `shape.blood` the shapes, `kit.blood` how a model is put together.
+  To add a model, write its builder, give it a `Kind` and put it on a shelf in
+  `shelf.blood`. `src/assets/models.ts` asks for one by its name on the shelf.
 - `../blood/page.blood` and `../blood/page/town.blood` are the functions the page
   calls. Add one there when the page needs another, and declare it in
   `src/model/wasm.ts`. `vp run contract` fails when the two disagree.

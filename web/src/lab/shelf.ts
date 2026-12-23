@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import type { Shelf } from "../assets/kit.ts";
+import { build, type Shelf } from "../assets/models.ts";
 import type { View } from "./view.ts";
 
 /**
- * Every asset on its own plinth, three variants each, one row per asset file.
+ * Every asset on its own plinth, three variants each, one row per shelf of the catalogue.
  * The variants show how much a seed changes; spin turns each one on the spot.
  */
 
@@ -42,7 +42,7 @@ export function shelfView(shelves: Shelf[], seed: number, spin: () => boolean): 
     let depth = 0;
     const top = z;
 
-    shelf.assets.forEach((asset, column) => {
+    shelf.models.forEach((name, column) => {
       if (x > WRAP) {
         width = Math.max(width, x);
         z += depth + ROW_GAP * 0.6;
@@ -55,7 +55,7 @@ export function shelfView(shelves: Shelf[], seed: number, spin: () => boolean): 
 
       for (let variant = 0; variant < VARIANTS; variant += 1) {
         const pick = (seed + row * 0.37 + column * 0.13 + variant / VARIANTS) % 1;
-        const model = asset.build(pick);
+        const model = build(name, pick);
         bounds.setFromObject(model).getSize(size);
         bounds.getCenter(centre);
 
@@ -86,7 +86,7 @@ export function shelfView(shelves: Shelf[], seed: number, spin: () => boolean): 
       base.receiveShadow = true;
       stand.add(base);
 
-      const tag = label(asset.name, "tag");
+      const tag = label(name, "tag");
       tag.position.set(span / 2, 0, depthWithMargin / 2 + 0.6);
       stand.add(tag);
 

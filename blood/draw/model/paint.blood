@@ -1,0 +1,259 @@
+// What a surface is painted with.
+//
+// A builder names a material; the page gets its `Paint`, and makes one three.js
+// material for each paint it has not seen.
+namespace draw.model
+
+@derive(Eq)
+pub enum Material {
+    Asphalt
+    Patch
+    Paint
+    Yellow
+    Concrete
+    Lane // a kampung lane: cast concrete, darker than the sandy yards beside it
+    Kerb
+    Walk
+    Paving
+    Ground
+    Dirt
+    Plinth
+    Grass
+    Field
+    Water
+    Glass
+    Glow
+    Mirror
+    Curtain
+    Lamp
+    Roof
+    Tile
+    TileDark
+    Tin
+    Spandek
+    GreenRoof
+    Rust
+    Wood
+    WoodDark
+    Metal
+    Steel
+    Trunk
+    Leaf
+    LeafDeep
+    LeafLight
+    Flame
+    Wire
+    White
+    Red
+    Green
+    Gold
+    Black
+    Rubber
+    Skin
+    SkinDark
+    Hair
+    CarGlass
+    CarTyre
+    CarTail
+    CarBeam
+    CarTrim
+    /// A painted wall, by its place in `WALLS`.
+    Wall(u32)
+    /// A tarpaulin, by its place in `TARPS`.
+    Tarp(u32)
+    /// A door or a band in a sign's colour, by its place in `SIGNS`.
+    Sign(u32)
+    /// A car's body, in a colour.
+    Car(u32)
+    Board(Board)
+}
+
+/// A painted board with a word on it: WARUNG, BAKSO, APOTEK.
+@derive(Eq, wire.Wire)
+pub struct Board { text: str, ground: u32, ink: u32 }
+
+const CREAM: u32 = 0xfffdf2
+const NAVY: u32 = 0x1f2a44
+
+pub fn board(move text: str, ground: u32) -> Material { board_in(move text, ground, CREAM) }
+
+pub fn board_in(move text: str, ground: u32, ink: u32) -> Material {
+    .Board(Board { text, ground, ink })
+}
+
+// Kampung warna-warni: the painted houses of Jodipan, the ruko rows of every
+// kota. Bright on purpose; a look can mute them.
+pub const WALLS: [u32; 12] = [
+    0xffe08a,
+    0x9fe3c8,
+    0xffb08a,
+    0x9fd0ff,
+    0xffb3cc,
+    0xd5ec86,
+    0xcdb8ff,
+    0xfbf3e2,
+    0xf6a76b,
+    0x6fd6cc,
+    0xfff1b8,
+    0xe9f5f0,
+]
+pub const TARPS: [u32; 6] = [0x2f7fe0, 0xec4a3c, 0xf4b42e, 0x2fae6a, 0xd2489a, 0x21b5c9]
+pub const SIGNS: [u32; 6] = [0xe8382f, 0x2f7fe0, 0xf4b42e, 0x23a35a, 0x8a4fd8, 0xff7a2f]
+pub const ROOFS: [Material; 6] = [.Tile, .Tile, .TileDark, .Tin, .Spandek, .GreenRoof]
+
+/// `role` is what a look restyles a surface by. A board's colours are its own,
+/// so its paint is white under them; every other surface has no text.
+@derive(Eq, wire.Wire)
+pub struct Paint {
+    role: str,
+    colour: u32,
+    roughness: f32,
+    metalness: f32,
+    emissive: u32,
+    faceted: bool,
+    both_sides: bool,
+    board: Board,
+}
+
+priv fn matte(move role: str, colour: u32, roughness: f32) -> Paint {
+    Paint {
+        role,
+        colour,
+        roughness,
+        metalness: 0.0,
+        emissive: 0,
+        faceted: false,
+        both_sides: false,
+        board: Board { text: "", ground: 0, ink: 0 },
+    }
+}
+
+priv fn shiny(move role: str, colour: u32, roughness: f32, metalness: f32) -> Paint {
+    Paint { metalness, ..matte(move role, colour, roughness) }
+}
+
+priv fn faceted(move role: str, colour: u32, roughness: f32) -> Paint {
+    Paint { faceted: true, ..matte(move role, colour, roughness) }
+}
+
+pub fn paint(m: Material) -> Paint {
+    match m {
+        .Asphalt => matte("asphalt", 0x4b4f5c, 0.97)
+        .Patch => matte("asphalt", 0x555a68, 0.97)
+        .Paint => matte("paint", 0xfbf8ef, 0.8)
+        .Yellow => matte("paint", 0xffc93c, 0.8)
+        .Concrete => matte("concrete", 0xd2cbbb, 0.96)
+        .Lane => matte("lane", 0x9c968a, 0.96)
+        .Kerb => matte("concrete", 0xe9e1cc, 0.95)
+        .Walk => matte("walk", 0xeedfbf, 0.95)
+        .Paving => matte("walk", 0xd9b48c, 0.95)
+        .Ground => matte("ground", 0x9fcf6a, 1.0)
+        .Dirt => matte("ground", 0xd8b27a, 1.0)
+        .Plinth => matte("plinth", 0xdec6a2, 1.0)
+        .Grass => matte("grass", 0x7cc957, 1.0)
+        .Field => matte("grass", 0x5fbf4f, 1.0)
+        .Water => shiny("water", 0x48c6e8, 0.3, 0.05)
+        .Glass => shiny("glass", 0x3f6f8c, 0.3, 0.1)
+        .Glow => shiny("glow", 0x3f6f8c, 0.3, 0.1)
+        .Mirror => shiny("glow", 0x7fc4e6, 0.2, 0.2)
+        .Curtain => shiny("glass", 0x6fb6e0, 0.2, 0.25)
+        .Lamp => Paint { emissive: 0x2a2410, ..matte("lamp", 0xfff3c2, 0.5) }
+        .Roof => matte("roof", 0x8e97a3, 0.9)
+        .Tile => matte("roof", 0xe46f3c, 0.9)
+        .TileDark => matte("roof", 0xb9473a, 0.9)
+        .Tin => matte("roof", 0xc3ced4, 0.85)
+        .Spandek => matte("roof", 0x3f8fd6, 0.85)
+        .GreenRoof => matte("roof", 0x3fae74, 0.85)
+        .Rust => matte("rust", 0xc1784f, 0.95)
+        .Wood => matte("wood", 0xa8743f, 0.95)
+        .WoodDark => matte("wood", 0x6e4527, 0.95)
+        .Metal => matte("metal", 0x7d848c, 0.7)
+        .Steel => matte("metal", 0xb9c2c9, 0.6)
+        .Trunk => matte("trunk", 0x8a5a3a, 1.0)
+        .Leaf => faceted("leaf", 0x5fc248, 0.95)
+        .LeafDeep => faceted("leaf", 0x2f9a4a, 0.95)
+        .LeafLight => faceted("leaf", 0x9ad94e, 0.95)
+        .Flame => faceted("leaf", 0xff5a36, 0.95)
+        .Wire => matte("wire", 0x2a2b33, 0.9)
+        .White => matte("wall", 0xfbf6ea, 0.9)
+        .Red => matte("accent", 0xe8382f, 0.8)
+        .Green => matte("accent", 0x23a35a, 0.8)
+        .Gold => shiny("accent", 0xf2c230, 0.5, 0.3)
+        .Black => matte("accent", 0x2c2d36, 0.8)
+        .Rubber => faceted("wire", 0x26272e, 0.95)
+        .Skin => matte("skin", 0xc98d5f, 0.9)
+        .SkinDark => matte("skin", 0x8f5a37, 0.9)
+        .Hair => matte("hair", 0x22201f, 0.9)
+        .CarGlass => Paint { faceted: true, ..shiny("glass", 0x2b3a45, 0.28, 0.2) }
+        .CarTyre => faceted("", 0x1e1f24, 0.95)
+        .CarTail => Paint { emissive: 0x4d0f08, ..matte("accent", 0xd8442f, 0.5) }
+        .CarBeam => Paint { emissive: 0x3a3220, ..matte("lamp", 0xfff1c9, 0.5) }
+        .CarTrim => matte("accent", 0x3a3d48, 0.8)
+        .Wall(n) => matte("wall", WALLS[n], 0.93)
+        .Tarp(n) => Paint { both_sides: true, ..matte("tarp", TARPS[n], 0.9) }
+        .Sign(n) => matte("accent", SIGNS[n], 0.8)
+        .Car(colour) => Paint { faceted: true, ..shiny("car", colour, 0.72, 0.05) }
+        .Board(b) => Paint { board: b.clone(), ..matte("board", 0xffffff, 0.8) }
+    }
+}
+
+// ===========================================================================
+// Picks: a model's seed, in [0, 1), chooses each of its parts with a salt.
+// ===========================================================================
+
+pub fn pick_at(count: u64, seed: f64, salt: f64) -> u64 {
+    (seed * 9973.0 * salt).abs().floor().to_u64() % count
+}
+
+pub fn pick<T: std.Clone>(xs: [T], seed: f64, salt: f64) -> T {
+    xs[pick_at(xs.len(), seed, salt)].clone()
+}
+
+pub fn wall(seed: f64, salt: f64) -> Material { .Wall(pick_at(WALLS.len(), seed, salt).to_u32()) }
+
+pub fn tarp(seed: f64, salt: f64) -> Material { .Tarp(pick_at(TARPS.len(), seed, salt).to_u32()) }
+
+pub fn sign(seed: f64, salt: f64) -> Material { .Sign(pick_at(SIGNS.len(), seed, salt).to_u32()) }
+
+// ===========================================================================
+// For the page
+// ===========================================================================
+
+/// `own` is in the order `web/src/assets/kit.ts` names them.
+@derive(wire.Wire)
+pub struct Palette { own: Vec<Paint>, walls: Vec<Paint>, tarps: Vec<Paint>, roofs: Vec<Paint> }
+
+priv fn paints(ms: [Material]) -> Vec<Paint> {
+    let out: Vec<Paint> = []
+    for m in ms { out.push(paint(m)) }
+    out
+}
+
+pub fn palette() -> Palette {
+    let walls: Vec<Paint> = []
+    for n: u32 in 0..12 { walls.push(paint(.Wall(n))) }
+    let tarps: Vec<Paint> = []
+    for n: u32 in 0..6 { tarps.push(paint(.Tarp(n))) }
+    let own = paints(
+        [
+            .Asphalt,
+            .Concrete,
+            .Dirt,
+            .Field,
+            .Grass,
+            .Ground,
+            .Kerb,
+            .Metal,
+            .Paint,
+            .Paving,
+            .Plinth,
+            .Roof,
+            .Walk,
+            .Water,
+            .White,
+            .Wire,
+            .Yellow,
+        ],
+    )
+    Palette { own, walls, tarps, roofs: paints(ROOFS) }
+}

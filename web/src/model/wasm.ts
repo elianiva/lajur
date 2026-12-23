@@ -20,13 +20,28 @@ interface Exports {
   rule_citation(id: number, ...out: Buffer): number;
   rule_fine(id: number): number;
   rule_points(id: number): number;
-  body_length(body: number): number;
 
   world_node(seed: Seed, i: number, j: number, ...out: Buffer): number;
   world_road(seed: Seed, i: number, j: number, east: number, ...out: Buffer): number;
   world_outline(seed: Seed, i: number, j: number, ...out: Buffer): number;
   world_cell(seed: Seed, i: number, j: number, ...out: Buffer): number;
   world_drawn(seed: Seed, i: number, j: number, ...out: Buffer): number;
+
+  draw_shelves(...out: Buffer): number;
+  draw_model(kind: number, seed: number, width: number, depth: number, ...out: Buffer): number;
+  draw_car(body: number, colour: number, ...out: Buffer): number;
+  draw_player(...out: Buffer): number;
+  draw_flag(height: number, ...out: Buffer): number;
+  draw_pennants(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    ...out: Buffer
+  ): number;
+  draw_palette(...out: Buffer): number;
 
   town_constants(...out: Buffer): number;
   town_bridge(j: number): number;
@@ -177,8 +192,13 @@ export class Words {
     return names[this.u()]!;
   }
 
-  list<T>(read: () => T): T[] {
-    return Array.from({ length: this.u() }, read);
+  /** A text, a word for each of its bytes. */
+  text(): string {
+    return new TextDecoder().decode(Uint8Array.from(this.list(() => this.u())));
+  }
+
+  list<T>(read: (w: this) => T): T[] {
+    return Array.from({ length: this.u() }, () => read(this));
   }
 
   private next(): number {

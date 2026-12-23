@@ -1,10 +1,7 @@
 import * as THREE from "three";
-import { shelf as homes } from "../assets/buildings.ts";
-import { shelf as civic } from "../assets/civic.ts";
-import { bake, mats } from "../assets/kit.ts";
-import { shelf as trees } from "../assets/trees.ts";
-import type { Drawn, GroundMesh } from "../world/drawn.ts";
-import type { Pt } from "../world/cells.ts";
+import { bake, mats, meshFrom } from "../assets/kit.ts";
+import { build } from "../assets/models.ts";
+import type { Drawn } from "../world/drawn.ts";
 
 /**
  * The generated world in three dimensions, in two levels of detail.
@@ -53,17 +50,12 @@ const ASSET: Record<string, string> = {
 
 /** Each use, baked in the variants the model picks from, centred on its footprint, base at y = 0. */
 function library(): Map<string, Variant[]> {
-  const assets = new Map(
-    [...homes.assets, ...civic.assets, ...trees.assets].map((a) => [a.name, a]),
-  );
   const out = new Map<string, Variant[]>();
   for (const [use, name] of Object.entries(ASSET)) {
-    const asset = assets.get(name);
-    if (!asset) continue;
     out.set(
       use,
       [0.13, 0.47, 0.81].map((seed) => {
-        const baked = bake(asset.build(seed));
+        const baked = bake(build(name, seed));
         const box = new THREE.Box3().setFromObject(baked);
         const centre = box.getCenter(new THREE.Vector3());
         let top: THREE.Material = mats.roof;
@@ -110,19 +102,6 @@ class Batch {
   }
 }
 
-/** Flat ground of one kit material, so a look can restyle it. */
-function groundMesh({ material, at }: GroundMesh, corner: Pt): THREE.Mesh {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(at, 3));
-  const up = new Float32Array(at.length);
-  for (let k = 1; k < up.length; k += 3) up[k] = 1;
-  g.setAttribute("normal", new THREE.BufferAttribute(up, 3));
-  const mesh = new THREE.Mesh(g, mats[material]);
-  mesh.position.set(corner.x, 0, corner.z);
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 // ---- One cell ----------------------------------------------------------
 
 type Matrix = THREE.Matrix4;
@@ -143,7 +122,12 @@ class Piece {
   constructor(town: City, d: Drawn) {
     this.town = town;
     const kinds = town.kinds;
-    for (const mesh of d.ground) this.group.add(groundMesh(mesh, d.corner));
+    for (const data of d.ground) {
+      const mesh = meshFrom(data);
+      mesh.castShadow = false;
+      mesh.position.set(d.corner.x, 0, d.corner.z);
+      this.group.add(mesh);
+    }
 
     // Far, everything is a box or a ball.
     this.far = new Batch(

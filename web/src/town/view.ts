@@ -1,18 +1,6 @@
 import * as THREE from "three";
 import { bake, box, mats, roofs, walls } from "../assets/kit.ts";
-import {
-  bengkel,
-  filler,
-  gudang,
-  house,
-  kos,
-  minimarket,
-  petak,
-  ruko,
-  warung,
-} from "../assets/buildings.ts";
-import { powerPole, pot } from "../assets/street.ts";
-import { kamboja, mangga, palm, semak } from "../assets/trees.ts";
+import { build } from "../assets/models.ts";
 import * as T from "./model.ts";
 
 /**
@@ -412,9 +400,9 @@ export function townView(options: { buildings?: boolean; splits?: boolean } = {}
   // uniformly, so the workshop under a cell is the workshop the catalogue draws
   // and never a stretched one.
   const fitted =
-    (build: (seed: number) => THREE.Group) =>
+    (name: string) =>
     (seed: number, width: number, depth: number): THREE.Group => {
-      const group = build(seed);
+      const group = build(name, seed);
       const box = new THREE.Box3().setFromObject(group);
       const size = box.getSize(new THREE.Vector3());
       const scale = Math.min(width / Math.max(size.x, 0.1), depth / Math.max(size.z, 0.1));
@@ -422,16 +410,21 @@ export function townView(options: { buildings?: boolean; splits?: boolean } = {}
       return group;
     };
 
+  const sized =
+    (name: string) =>
+    (seed: number, width: number, depth: number): THREE.Group =>
+      build(name, seed, width, depth);
+
   const kinds = {
-    Ruko: ruko,
-    Warung: warung,
-    House: house,
-    Kos: kos,
-    Petak: petak,
-    Filler: filler,
-    Minimarket: fitted(minimarket),
-    Bengkel: fitted(bengkel),
-    Gudang: fitted(gudang),
+    Ruko: sized("Ruko"),
+    Warung: sized("Warung"),
+    House: sized("Rumah"),
+    Kos: sized("Kos"),
+    Petak: sized("Rumah petak"),
+    Filler: sized("Pengisi"),
+    Minimarket: fitted("Minimarket"),
+    Bengkel: fitted("Bengkel"),
+    Gudang: fitted("Gudang"),
   };
   // A lot is a cell of its band, so its back edge can be shorter than its
   // front. When it is square enough the detailed asset stands in it; when the
@@ -561,7 +554,7 @@ export function townView(options: { buildings?: boolean; splits?: boolean } = {}
   // tree is scaled to the radius the model gave it, so the drawn crown is the
   // crown the law bounds.
 
-  const trees = { Mangga: mangga, Palm: palm, Kamboja: kamboja };
+  const trees = { Mangga: "Mangga", Palm: "Kelapa", Kamboja: "Kamboja" };
   for (let i = 0; i + 1 < T.COLS; i += 1) {
     for (let j = 0; j + 1 < T.ROWS; j += 1) {
       if (!T.blockExists(i, j)) continue;
@@ -573,13 +566,13 @@ export function townView(options: { buildings?: boolean; splits?: boolean } = {}
           const seed = hash(i * 13 + k, j * 7 + side, prop.r);
           let mesh: THREE.Object3D;
           if (prop.kind === "Pole") {
-            mesh = powerPole();
+            mesh = build("Power pole", 0);
           } else if (prop.kind === "Pot") {
-            mesh = pot(seed);
+            mesh = build("Pot", seed);
           } else if (prop.kind === "Semak") {
-            mesh = semak(seed, Math.min(prop.r * 2 * CM, 3));
+            mesh = build("Semak", seed, Math.min(prop.r * 2 * CM, 3));
           } else {
-            const tree = trees[prop.kind](seed);
+            const tree = build(trees[prop.kind], seed);
             const box = new THREE.Box3().setFromObject(tree);
             const reach = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
             if (reach > 0) tree.scale.setScalar((prop.r * CM) / reach);
@@ -598,7 +591,7 @@ export function townView(options: { buildings?: boolean; splits?: boolean } = {}
           if (!T.coreOpen(i, j, a, b) || !T.coreTreeBuilt(i, j, a, b)) continue;
           const prop = T.coreTree(i, j, a, b);
           const seed = hash(i * 17 + a, j * 19 + b, prop.r);
-          const tree = trees[prop.kind](seed);
+          const tree = build(trees[prop.kind], seed);
           const box = new THREE.Box3().setFromObject(tree);
           const reach = Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
           if (reach > 0) tree.scale.setScalar((prop.r * CM) / reach);

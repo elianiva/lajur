@@ -1,27 +1,7 @@
 /** A cell ready to draw, as `blood/draw/cell.blood` makes it. */
+import { meshOf, type MeshData } from "../model/mesh.ts";
 import { model, words, type Words } from "../model/wasm.ts";
 import { COURT_USES, SPECIES, USES, type Pt } from "./cells.ts";
-
-/** The ground's materials, by their names in the kit. */
-const MATERIALS = [
-  "asphalt",
-  "lane",
-  "paint",
-  "walk",
-  "paving",
-  "ground",
-  "grass",
-  "field",
-  "water",
-  "concrete",
-  "kerb",
-] as const;
-
-/** Triangles facing up, three numbers a corner, in metres from the cell's corner. */
-export interface GroundMesh {
-  material: (typeof MATERIALS)[number];
-  at: Float32Array<ArrayBuffer>;
-}
 
 /** A footprint, in world metres; (ux, uz) points at its street. */
 export interface Building {
@@ -48,7 +28,8 @@ export interface Canopy {
 /** Plain data, so a worker can make it and post it. */
 export interface Drawn {
   corner: Pt;
-  ground: GroundMesh[];
+  /** In metres from the corner. */
+  ground: MeshData[];
   buildings: Building[];
   trees: Canopy[];
 }
@@ -67,7 +48,7 @@ export function drawn(seed: number, i: number, j: number): Drawn {
   });
   return {
     corner,
-    ground: w.list(() => ({ material: w.name(MATERIALS), at: w.floats(w.u() * 3) })),
+    ground: w.list(meshOf),
     buildings: [...w.list(building(USES)), ...w.list(building(COURT_USES))],
     trees: w.list(() => ({
       kind: w.name(SPECIES),
