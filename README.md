@@ -1,20 +1,21 @@
 # lajur
 
-[![proofs](https://github.com/elianiva/lajur/actions/workflows/proofs.yml/badge.svg)](https://github.com/elianiva/lajur)
+[![laws](https://github.com/elianiva/lajur/actions/workflows/laws.yml/badge.svg)](https://github.com/elianiva/lajur)
 
-Indonesian traffic law as named claims a compiler checks, next to the statutes
-they come from.
+Indonesian traffic law as named claims a build checks, next to the statutes they
+come from.
 
 ## What it is
 
 - `laws/` holds the statutes, unmodified, with checksums and download origins.
-- `bend/` states what those statutes require as Bend claims: one claim per
-  requirement, named after the requirement, each one proved.
+- `blood/` states what those statutes require as [Blood](https://blood-lang.org)
+  tests: one per requirement, named after the requirement, each one run over
+  every case it covers.
 - `web/` drives the result. Its street, traffic, speed ceiling and verdict come
-  from the same model, so the rule that judges a player is the rule a proof
-  covers.
+  from the same model, compiled to WebAssembly, so the rule that judges a player
+  is the rule a law covers.
 
-A claim that stops checking stops the build. A wrong speed limit, a missing
+A claim that fails stops the build. A wrong speed limit, a missing
 article or a penalty that drifts from the statute cannot ship quietly.
 
 ## Why
@@ -29,7 +30,7 @@ reads the same catalogue, so the words on screen cannot drift from the logic
 that judged.
 
 The goal is a drive whose every verdict traces to an article, and whose every
-rule is proved.
+rule has a law.
 
 ## A statute as claims
 
@@ -37,21 +38,26 @@ A statute is a list of requirements. So a law file is a list of claims, one per
 requirement, named after what it requires:
 
 ```text
-law bike_driver_must_wear_helmet:
-  for b: Bool
-  { R.contains(12, R.charges(R.with_bike(0, b, True{}))) == Bool.not(b) : Bool }
+test "bike driver must wear helmet" {
+    for b in [false, true] {
+        assert law.rules.contains(12, law.rules.charges(law.rules.with_bike(0, b, true))) == !b
+    }
+}
 
-law a_motorway_is_100:
-  { M.speed_limit(M.Motorway{}) == 100 : U32 }
+test "a motorway is 100" {
+    assert law.model.speed_limit(.Motorway) == 100
+}
 
-law leaving_a_crash_costs_three_years_and_75000000:
-  { Bool.and(U32.is_eq(R.months_of(28), 36), U32.is_eq(R.fine_of(28), 75000000)) == True{} : Bool }
+test "leaving a crash costs three years and 75000000" {
+    assert law.rules.months_of(28) == 36
+    assert law.rules.fine_of(28) == 75000000
+}
 ```
 
 The helmet law starts from a clean road, one motorcycle, no passenger, and then
 varies the rider's helmet. Everything else stays lawful, so the verdict isolates
 the one thing the rule is about. Change the speed table to 110 and
-`a_motorway_is_100` stops checking. The number appears twice on purpose: once in
+"a motorway is 100" fails. The number appears twice on purpose: once in
 the table the model uses, once in a law that pins it to the statute.
 
 Five decisions keep that shape honest:
@@ -102,17 +108,18 @@ car and the crossing ahead before the car gets there. The renderer bakes each
 into a few meshes and drops the cells left behind.
 
 Speed, lanes, lane changes, the gap to the car ahead and the verdict belong to
-`logic/game.bend`. The town's lattice and what stands on it are `logic/town/`,
-six layers that each import only the ones beneath them; `logic/town.bend` names
-the functions the page calls. `logic/PROOF.bend` proves both, and the TypeScript in `src/` reads the result and draws it.
+`blood/game/drive.blood`. The town's lattice and what stands on it are
+`blood/game/town/`, six layers that each import only the ones beneath them.
+`blood/page.blood` and `blood/page/town.blood` are the functions the page calls.
+The TypeScript in `web/src/` reads the result and draws it with three.js.
 
 A crash ends the run: the panel lists each rule broken with its article and its
 fine, or says that no article was broken.
 
 `town.html` lays the model out instead of driving it: a warped lattice of
 streets, framed whole. Geometry decides each junction's shape and duty, because
-a T on a bend is a skew T and a T on a straight is a perpendicular one. The
-proof bounds the town's tightest bend from three numbers instead of sampling
+a T on a bend is a skew T and a T on a straight is a perpendicular one. A law
+bounds the town's tightest bend from three numbers instead of sampling
 geometry.
 
 `lab.html` shows the kit: every building, vehicle and street element on a shelf,
@@ -120,7 +127,7 @@ the town again, and the toon looks, with the knobs that tune them.
 
 ## The model
 
-`bend/rules.bend` holds three things:
+`blood/law/rules.blood` holds three things:
 
 - **Scenario.** Six records — road, load, equipment, motion, priority, papers —
   plus an act: the posted duty, the manoeuvre, and the facts a single rule reads.
@@ -130,7 +137,7 @@ the town again, and the toon looks, with the knobs that tune them.
 - **Adjudicator.** `charges(scenario)` returns violated rule ids in ascending
   order, and nothing else.
 
-`bend/model.bend` adds the vocabulary those rules share: instruments, speed by
+`blood/law/model.blood` adds the vocabulary those rules share: instruments, speed by
 zone, sign families and duties, licence classes and validity, road classes.
 
 The catalogue is about a driver in a moment. The other instruments say what a
@@ -138,52 +145,45 @@ moment cannot, so each has its own module and its own laws:
 
 | Module | Instrument | What the laws state |
 | --- | --- | --- |
-| `signs.bend` | PM 13/2014 | Every coded sign, and the duty each prohibition and command sign posts |
-| `network.bend` | PP 79/2013, PM 111/2015, PM 13/2014 | Road functions, class dimensions, grounds for lowering a limit, sign placement |
-| `licence.bend` | Perpol 5/2021 | Requirements, health checks, test stages, pass mark, retakes, validity |
-| `vehicle.bend` | UU 22/2009 | Type test, periodic test, the kit, the technical items |
-| `safety.bend` | PP 37/2017 | Pillars, plan periods, the elements of a safety system |
-| `service.bend` | PP 30/2021, UU 22/2009 | Traffic impact analysis, terminals, papers, insurance |
-| `works.bend` | UU 28/2014 | Copyright terms, and why a statute carries none |
+| `signs.blood` | PM 13/2014 | Every coded sign, and the duty each prohibition and command sign posts |
+| `network.blood` | PP 79/2013, PM 111/2015, PM 13/2014 | Road functions, class dimensions, grounds for lowering a limit, sign placement |
+| `licence.blood` | Perpol 5/2021 | Requirements, health checks, test stages, pass mark, retakes, validity |
+| `vehicle.blood` | UU 22/2009 | Type test, periodic test, the kit, the technical items |
+| `safety.blood` | PP 37/2017 | Pillars, plan periods, the elements of a safety system |
+| `service.blood` | PP 30/2021, UU 22/2009 | Traffic impact analysis, terminals, papers, insurance |
+| `works.blood` | UU 28/2014 | Copyright terms, and why a statute carries none |
 
-`bend/LAWS.bend` states every law, and `bend/PROOF.bend` proves them one def at
-a time. `docs/model.md` covers the catalogue rule by rule, and
+`blood/law/laws_tests.blood` states every law. `docs/model.md` covers the catalogue rule by rule, and
 `docs/taxonomy.md` holds the current counts.
 
 ```text
 laws/     the statutes, unmodified, with checksums and sources
 corpus/   every provision indexed by article, ayat and page
-bend/     the model and the laws
-web/      the game: the same model as a Bend program, drawn with three.js
+blood/    the model, the game's logic and the laws of both
+web/      the game: the same model as WebAssembly, drawn with three.js
 docs/     categories, the model, known gaps
 tools/    the extractor that builds corpus/
 ```
 
 ## Checks
 
-The laws and the game's model are Bend programs. A change is done when the
-proofs check.
+The laws and the game's model are one Blood package. A change is done when the
+laws pass.
 
 ```sh
-cd bend
-bend PROOF.bend              # the checker
-bend PROOF.bend --verdict    # the same proofs through the Lean kernel
+cd blood
+blood check --all-errors
+blood test
 ```
 
-The first prints `ALL PROOFS CHECK`. The second re-checks the same proofs
-through the Lean kernel, so it needs Lean. `.agents/setup` installs Bend for a
-fresh orb and runs no proofs. CI runs both commands on every push, and installs
-Lean from `lean-toolchain`, which pins the version:
+`.agents/setup` installs Blood, and the Clang and `wasm-ld` it links with, for a
+fresh orb. CI runs both commands on every push.
 
-```sh
-curl -fsSL https://elan.lean-lang.org/elan-init.sh |
-  sh -s -- -y --default-toolchain "$(cat lean-toolchain)"
-```
+A law ranges over a type with few values, such as a `bool` or a lane, and its
+test walks all of them: `@derive(std.Variants)` lists the values, so a new
+variant is covered as soon as it is declared.
 
-The kernel maps a 4 GiB stack, so a machine with less RAM also needs
-`sudo sysctl -w vm.overcommit_memory=1`.
-
-`tools/check_citations.py` runs with the proofs. It reads the catalogue against
+`tools/check_citations.py` runs with the laws. It reads the catalogue against
 the corpus and fails when the article that punishes a rule does not cite the
 article that imposes it, or states other numbers:
 
@@ -191,21 +191,22 @@ article that imposes it, or states other numbers:
 .venv/bin/python tools/check_citations.py
 ```
 
-The game has its own proofs, and its own build checks:
+The page has its own build checks:
 
 ```sh
 cd web
-vp run proof    # proves logic/game.bend
-vp check        # format, lint, types
-vp dev          # serves on $PORT
+vp run laws      # blood test
+vp run contract  # compiles the model and matches its exports to the page's types
+vp check         # format, lint, types
+vp dev           # serves on $PORT
 ```
 
-`src/game.mjs` is generated from `logic/game.bend`, so never edit it. A rule
-that would live in `src/` belongs in the model, with a law next to it.
+`web/src/model/lajur.wasm` is compiled from `blood/`, so it is not in Git. A rule
+that would live in `web/src/` belongs in the model, with a law next to it.
 
 ## What the checks cover
 
-Covered by the proofs: every scenario rule's condition, every sanction the
+Covered by the laws: every scenario rule's condition, every sanction the
 catalogue states, every numeric table the statutes set, procedure deadlines,
 competence rules, class and licence boundaries, every coded sign in PM 13/2014,
 every prohibition and command sign's operative rule, the road generator's
@@ -219,9 +220,8 @@ Not covered:
 - **Sequence.** A scenario is one moment. Following too closely, and whether a
   driver braked early enough for a hazard, need time; the grounds to slow are
   stated (rule 55), the timing is not.
-- **Unbounded counts.** The passenger law checks the range the scenarios use. A
-  proof for every natural number needs induction the current model does not
-  carry.
+- **Unbounded counts.** The passenger law checks the range the scenarios use, not
+  every number.
 - **Markings.** Pasal 106 ayat (4) huruf b is rule 9, but its instrument,
   PM 34/2014 tentang Marka Jalan, is not in the corpus yet.
 - **Slowing for a warning sign.** Pasal 116 ayat (1) needs a duty on the

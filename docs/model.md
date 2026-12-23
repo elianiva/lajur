@@ -1,21 +1,23 @@
 # The model
 
-This note explains how `bend/` turns the statutes into claims, which decisions
+This note explains how `blood/law/` turns the statutes into claims, which decisions
 it makes, and where it stops.
 
 ## One law per requirement
 
-A law names what it requires and states it fully. `bike_driver_must_wear_helmet`
-is not a comment above a function; it is the claim that the adjudicator charges
+A law names what it requires and states it fully. "bike driver must wear
+helmet" is not a comment above a function; it is the claim that the adjudicator charges
 rule 12 exactly when the rider has no helmet:
 
 ```text
-law bike_driver_must_wear_helmet:
-  for b: Bool
-  { R.contains(12, R.charges(R.with_bike(0, b, True{}))) == Bool.not(b) : Bool }
+test "bike driver must wear helmet" {
+    for b in [false, true] {
+        assert law.rules.contains(12, law.rules.charges(law.rules.with_bike(0, b, true))) == !b
+    }
+}
 ```
 
-Half of a law like that is a scenario. `R.with_bike(0, b, True{})` builds a
+Half of a law like that is a scenario. `law.rules.with_bike(0, b, true)` builds a
 clean road, one motorcycle, no passenger, and sets the rider's helmet to `b`.
 Everything else stays lawful, so the verdict isolates the one thing the rule is
 about. That is why each behaviour law varies a single flag.
@@ -24,14 +26,14 @@ about. That is why each behaviour law varies a single flag.
 
 1. **Rules are data.** The catalogue owns citation, tier, and sanction. The
    adjudicator owns detection only, and returns ids.
-2. **Every rule names an article.** No article, no rule. `every_rule_names_its_article` checks it.
+2. **Every rule names an article.** No article, no rule. "every rule names its article" checks it.
 3. **No invented sanctions.** Where the statute assigns no fine or imprisonment
    to a private driver, the catalogue records zero.
 4. **Precedence is explicit.** An officer's direction outranks a signal, a
    signal a sign, a sign a marking, and a marking the general rule. An obeyed
    direction settles the charges below it, and disobeying it adds rule 6 to
-   them: `an_obeyed_officer_outranks_a_red_light`, `..._a_sign` and
-   `..._a_marking` prove that, and `tiers_follow_precedence` checks that the
+   them: "an obeyed officer outranks a red light", "... a sign" and
+   "... a marking" check that, and "tiers follow precedence" checks that the
    catalogue entries carry the tiers the order names.
 5. **A scenario is one moment.** No history, no general following distance, no
    closing speed. Those need time. A posted following-distance sign reads the
@@ -53,7 +55,7 @@ A scenario is six records and an act, so each constructor stays short enough to 
 
 ## The rule catalogue
 
-`R.charges` returns ids in ascending order, one per violation found. `months`,
+`law.rules.charges` returns ids in ascending order, one per violation found. `months`,
 `days` and `fine` are the statutory maximum: imprisonment and fine in rupiah.
 
 | Id | Rule | Article | Sanction |
@@ -120,9 +122,11 @@ A scenario is six records and an act, so each constructor stays short enough to 
 
 ## The sign catalogue and its rules
 
-`bend/signs.bend` transcribes every coded sign in PM 13/2014: 347 signs across
-Tabel I to VI, plus the five kinds of papan tambahan. Each entry carries its
-table, its group, its family, the regulation's meaning text, and an ordinal.
+`blood/law/signs.blood` transcribes every coded sign in PM 13/2014: 347 signs
+across Tabel I to VI, plus the five kinds of papan tambahan. The catalogue is a
+list of the regulation's 72 groups. A group states its name, table and family
+once, for all of its signs, and the number of signs the regulation lists in it.
+Each sign carries its code, the regulation's meaning text and the duty it posts.
 
 A warning or guidance sign carries `NoDuty`. Every prohibition and command
 sign carries one operative rule in its `duty` field: 109 signs carry a duty.
@@ -131,13 +135,14 @@ guides. The adjudicator applies the posted duty at rule 8, so a `III-3a`
 (larangan berhenti) sign charges a driver who stops, and a `III-4b` (larangan
 belok kiri) sign charges a driver who turns left.
 
-`law stopping_at_a_no_stopping_sign_is_charged` is the whole chain: the code
-names the sign, the rule table gives `NoStopping`, and `charges` returns rule 8
-with its two months and Rp500,000.
+"stopping at a no stopping sign is charged" is the whole chain: the code names
+the sign, the rule table gives `NoStopping`, and `charges` returns rule 8 with
+its two months and Rp500,000.
 
 ```text
-law stopping_at_a_no_stopping_sign_is_charged:
-  { R.contains(8, R.charges(R.sign_stopping(M.NoStopping{}, True{}))) == True{} : Bool }
+test "stopping at a no stopping sign is charged" {
+    assert law.rules.contains(8, law.rules.charges(law.rules.sign_stopping(.NoStopping, true)))
+}
 ```
 
 The subject table is coarser than the leaf. A bicycle is the one non-motorized
@@ -152,19 +157,19 @@ moment cannot express, so each has its own module and its own laws.
 
 | Module | Instrument | What it models |
 | --- | --- | --- |
-| `model.bend` | PM 111/2015, PM 13/2014, Perpol 5/2021, PP 79/2013 | Speed by zone, sign families and duties, licence classes and validity, road classes |
-| `signs.bend` | PM 13/2014 | Every coded sign, the operative rule each prohibition or command sign posts, supplement kinds |
-| `network.bend` | PP 79/2013, PM 111/2015, PM 13/2014 | Road functions, class dimensions, where a limit may drop, sign placement |
-| `licence.bend` | Perpol 5/2021 | Requirements, health checks, test stages, pass mark, retakes |
-| `vehicle.bend` | UU 22/2009 Bab VII | Type test, periodic test, kit, technical items |
-| `safety.bend` | PP 37/2017 | Five pillars, plan periods, safety management elements |
-| `service.bend` | PP 30/2021, UU 22/2009 | Traffic impact analysis, terminals, papers, insurance |
-| `works.bend` | UU 28/2014 | Copyright terms, and why a statute carries none |
+| `model.blood` | PM 111/2015, PM 13/2014, Perpol 5/2021, PP 79/2013 | Speed by zone, sign families and duties, licence classes and validity, road classes |
+| `signs.blood` | PM 13/2014 | Every coded sign, the operative rule each prohibition or command sign posts, supplement kinds |
+| `network.blood` | PP 79/2013, PM 111/2015, PM 13/2014 | Road functions, class dimensions, where a limit may drop, sign placement |
+| `licence.blood` | Perpol 5/2021 | Requirements, health checks, test stages, pass mark, retakes |
+| `vehicle.blood` | UU 22/2009 Bab VII | Type test, periodic test, kit, technical items |
+| `safety.blood` | PP 37/2017 | Five pillars, plan periods, safety management elements |
+| `service.blood` | PP 30/2021, UU 22/2009 | Traffic impact analysis, terminals, papers, insurance |
+| `works.blood` | UU 28/2014 | Copyright terms, and why a statute carries none |
 
 ## Corpus
 
 `corpus/provisions.json` indexes every provision of the eight PDFs by article,
-ayat and page. It is how a reader gets from `law a_motorway_is_100` back to
+ayat and page. It is how a reader gets from "a motorway is 100" back to
 PM 111/2015 page 5. It is not an input to the model: the model states the law,
 and the index says where the law is written.
 
@@ -174,12 +179,12 @@ eight instruments currently run 1..N with no gap.
 
 ## Citations
 
-`every_rule_names_its_article` proves that both numbers are present, not that
+"every rule names its article" checks that both numbers are present, not that
 the statute agrees with them. `tools/check_citations.py` reads
 `corpus/provisions.json` and asks the harder question: the provision the model
 names as the sanction must cite the article the model names as the duty, at the
 ayat it states, and state the same months, days and rupiah. CI runs it with
-the proofs. It is how rule 39 stopped citing Pasal 52, which no penalty
+the laws. It is how rule 39 stopped citing Pasal 52, which no penalty
 provision names, for Pasal 50 ayat (1), the type-test duty Pasal 277 punishes.
 
 ## Gaps
@@ -187,36 +192,47 @@ provision names, for Pasal 50 ayat (1), the type-test duty Pasal 277 punishes.
 | Gap | Why it is open | What closes it |
 | --- | --- | --- |
 | General following distance, hazard braking | Needs time, not a moment | A scenario as a short trace instead of a record |
-| Passenger counts beyond 3 | No induction over `Nat` in the current proofs | A recursive lemma over `Nat`, or a bounded domain type |
+| Passenger counts beyond 3 | A law walks every value it ranges over, so the range is finite | A bounded domain type |
 | Local limits and signs | Jurisdiction is not a field yet | `jurisdiction` and dated rule packages |
 | The third amendment to UU 22/2009 | Not enacted | New rule package with an effective date, old one kept |
 | Principles, transitions, declarative text | They state no requirement a moment can break | Out of scope by design; see `docs/taxonomy.md` |
-| Articles about permits and tariffs | They bind an operator's paperwork, not a driver | Modelled only where they change what is carried (`service.bend`) |
+| Articles about permits and tariffs | They bind an operator's paperwork, not a driver | Modelled only where they change what is carried (`service.blood`) |
 | Fines in practice | Court and police practice vary from the statutory maximum | Out of scope; show the statutory maximum and say so |
 | Values printed on a leaf | A length, height, width, following distance or speed sign carries its number on the leaf; the rule table records a variable sign with a limit of zero | A scenario that supplies the number the leaf states |
 | Markings | Pasal 106 ayat (4) huruf b is modelled as rule 9, but its instrument, PM 34/2014 tentang Marka Jalan, is not in the corpus, so the rule has no table behind it | Adding PM 34/2014 with its checksum and its marking families |
 | Slowing for a warning sign | Pasal 116 ayat (1) asks for the brake where a sign warns, and every warning sign carries `NoDuty`; a warning is a picture, not a rule, in this slice | A `Slow` duty on the warning table, and the sign act that reads it |
 | Pasal 109 ayat (2) and 110 ayat (2) | Both defer their cases to circumstances an implementing regulation states, not UU 22/2009 | The implementing regulation, then a fact for each case |
-| Junctions in the drive | `town/junction.bend` answers a junction's duty, but the drive has no junction, so those duties reach no charge | A signal or a give-way junction on the arterial, wired to rules 7, 31 and 32 |
+| Junctions in the drive | `game/town/junction.blood` answers a junction's duty, but the drive has no junction, so those duties reach no charge | A signal or a give-way junction on the arterial, wired to rules 7, 31 and 32 |
 | Pasal 105, 123, 132 and 133 | General conduct, a deaf cyclist's marker, pedestrian duties and traffic demand management: no addressee in a moment, or no number | Out of scope by design |
 
-## Why Bend
+## Why Blood
 
 The point of the slice is that a law cannot quietly disagree with the model. A
 wrong speed limit, a missing article, a penalty that drifts from the statute,
-or a rule that fires when it should not all fail the build. Bend forces that,
-because a claim that does not compute to `True` cannot be given a proof.
+or a rule that fires when it should not all fail the build.
 
-Bend is not the runtime. The game will run TypeScript in a browser. Bend holds
-the specification and the proofs; a TypeScript port runs the same corpus, so a
-divergence between the two is a test failure rather than a mystery.
+Blood is also the runtime. The page runs this package as WebAssembly, so there is
+no second copy of a rule that could diverge from the one the laws cover.
+
+A law is a test, not a proof. Each one ranges over a finite type and walks every
+value of it, so within that range it leaves no case out. A claim about every
+number is out of its reach.
+
+## What the compiler writes
+
+Three derives keep a list or a table from being written twice:
+
+- `std.Variants` lists every value of an enum, for the laws that range over it.
+- `std.EnumTag` numbers an enum's variants in the order they are declared.
+- `wire.Wire`, in `blood/wire.blood`, writes a value as the words the page reads.
+  A struct is its fields in order, so its declaration is the layout, and a field
+  whose type has no `Wire` stops the build.
 
 ## Adding a law
 
 1. Find the provision in `corpus/provisions.json`.
 2. Decide its category from `docs/taxonomy.md`.
 3. Add the value or predicate to the module for that instrument.
-4. State the law in `LAWS.bend`, named after the requirement.
-5. Prove it in `PROOF.bend`, usually `{==}`.
-6. Run `bend PROOF.bend`, then `.venv/bin/python tools/check_citations.py`. If a law fails, decide which side is wrong before
+4. State the law in `laws_tests.blood`, named after the requirement.
+5. Run `blood test`, then `.venv/bin/python tools/check_citations.py`. If a law fails, decide which side is wrong before
    touching the other.

@@ -5,7 +5,7 @@ The PDFs are the source of record. This tool reads them, splits each instrument
 into body, explanatory notes and attachments, and writes one record per ayat
 (or per item of a definition list) with its article number, page, chapter and
 text. corpus/provisions.json is the index a reader uses to find the page behind
-a law in bend/, not an input to the model.
+a law in blood/, not an input to the model.
 
 Two instruments carry no usable text layer: PM 111/2015 is a pure scan, and
 PP 30/2021's layer loses article headings. tools/ocr_pages.py renders those

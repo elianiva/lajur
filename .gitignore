@@ -1,6 +1,8 @@
 .DS_Store
-*.bendtt
 __pycache__/
 .venv/
 # Orb state (portal manifests) written by `amp orb service`.
 **/.amp/
+
+# The Blood compiler keeps its store beside the package
+.blood/

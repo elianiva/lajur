@@ -5,7 +5,7 @@ instrument, article, ayat, page, chapter, and text. `index.json` records, per
 instrument, the page count, how many pages are body text, how many articles the
 extractor found, and any gap in the article sequence.
 
-The index is provenance. A law in `bend/` names its article; the index says what
+The index is provenance. A law in `blood/` names its article; the index says what
 that article says and which page it is on. The model never reads this file, so
 changing the index cannot change a verdict.
 

@@ -1,8 +1,8 @@
 """Check every catalogue citation against the statute the corpus stores.
 
-`bend/rules.bend` gives each rule the article that imposes its duty and the
-article that punishes breaking it. The prover checks that both numbers are
-non-zero; it cannot see whether the statute agrees. This script reads the
+`blood/law/rules.blood` gives each rule the article that imposes its duty and the
+article that punishes breaking it. A law checks that both numbers are
+stated; it cannot see whether the statute agrees. This script reads the
 catalogue and `corpus/provisions.json` and asks the same question a reader
 would: does the article the model says punishes the rule actually name the
 article the model says imposes it, at the ayat the model states, with the
@@ -25,29 +25,32 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CATALOGUE = ROOT / "bend" / "rules.bend"
+CATALOGUE = ROOT / "blood" / "law" / "rules.blood"
 CORPUS = ROOT / "corpus" / "provisions.json"
 INSTRUMENT = "uu-22-2009"
 
-RULE = re.compile(
-    r"Rule\{(\d+),\s*\w+\{\},\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\}"
-)
+RULE = re.compile(r"^\s+Rule \{ (id: [^}]*) \}", re.MULTILINE)
+FIELD = re.compile(r"(\w+): (\d+)")
 
 
 @dataclass(frozen=True)
 class Rule:
     id: int
-    months: int
-    days: int
-    fine: int
     art: int
-    ay: int
-    pen_art: int
-    pen_ay: int
+    months: int = 0
+    days: int = 0
+    fine: int = 0
+    ay: int = 0
+    pen_art: int = 0
+    pen_ay: int = 0
 
 
 def catalogue() -> list[Rule]:
-    return [Rule(*map(int, m)) for m in RULE.findall(CATALOGUE.read_text())]
+    """The rows of the catalogue. A field a row leaves out is zero, as in the model."""
+    return [
+        Rule(**{name: int(value) for name, value in FIELD.findall(row)})
+        for row in RULE.findall(CATALOGUE.read_text())
+    ]
 
 
 def provisions() -> list[dict]:

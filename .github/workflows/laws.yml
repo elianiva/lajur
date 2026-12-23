@@ -1,0 +1,61 @@
+name: laws
+
+on:
+  push:
+  pull_request:
+
+env:
+  BLOOD_VERSION: 0.0.19
+
+jobs:
+  # Every law of the catalogue, the drive, the town and the world.
+  laws:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check the model
+        working-directory: blood
+        run: blood check --all-errors
+      - name: Check every citation against the corpus
+        run: python3 tools/check_citations.py
+      - name: Test the laws
+        working-directory: blood
+        run: blood test
+
+  # The page that draws the model. The contract script compiles the model to
+  # WebAssembly and matches its exports to the types the page declares.
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install Vite+
+        run: |
+          curl -fsSL https://vite.plus | CI=1 VP_NODE_MANAGER=no VP_PM_MANAGER=no bash
+          echo "$HOME/.local/share/vite-plus/bin" >> "$GITHUB_PATH"
+      - name: Install packages
+        run: vp install
+      - name: Match the types to the compiled model
+        run: vp run contract
+      - name: Format, lint and types
+        run: vp check
+      - name: Test
+        run: vp test
+      - name: Check the world's plan
+        run: vp run plan
+      - name: Build
+        run: vp build

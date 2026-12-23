@@ -1,6 +1,6 @@
 # Source statutes
 
-Unmodified PDFs. The model in `bend/` cites these by instrument and article, so a claim in the code can always be traced to a page here.
+Unmodified PDFs. The model in `blood/` cites these by instrument and article, so a claim in the code can always be traced to a page here.
 
 ## Manifest
 
