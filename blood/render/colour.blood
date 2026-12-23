@@ -1,0 +1,80 @@
+// Colours as the shaders take them: red, green and blue in linear light.
+//
+// Hue, saturation and lightness are of the linear numbers too, so a look's
+// shifts are not the ones a colour picker shows.
+namespace render
+
+@derive(Copy, Eq, wire.Wire)
+pub struct Colour { r: f32, g: f32, b: f32 }
+
+/// Each from 0 to 1, the hue in turns.
+@derive(Copy)
+pub struct Hsl { h: f32, s: f32, l: f32 }
+
+pub const WHITE: Colour = Colour { r: 1.0, g: 1.0, b: 1.0 }
+
+priv fn linear(byte: u32) -> f32 {
+    let c = byte.to_f32() / 255.0
+    if c < 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+/// The colour written 0xrrggbb.
+pub fn colour(hex: u32) -> Colour {
+    Colour { r: linear(hex >> 16 & 255), g: linear(hex >> 8 & 255), b: linear(hex & 255) }
+}
+
+pub fn Colour.times(c: Colour, s: f32) -> Colour { Colour { r: c.r * s, g: c.g * s, b: c.b * s } }
+
+pub fn Colour.toward(c: Colour, to: Colour, t: f32) -> Colour {
+    Colour { r: c.r + (to.r - c.r) * t, g: c.g + (to.g - c.g) * t, b: c.b + (to.b - c.b) * t }
+}
+
+/// `x` kept between `lo` and `hi`.
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 { base.fmin(base.fmax(x, lo), hi) }
+
+/// The part of a turn past the last whole one.
+pub fn wrapped(turns: f32) -> f32 { turns - turns.floor() }
+
+pub fn Colour.hsl(c: Colour) -> Hsl {
+    let hi = base.fmax(base.fmax(c.r, c.g), c.b)
+    let lo = base.fmin(base.fmin(c.r, c.g), c.b)
+    let l = (hi + lo) / 2.0
+    let gap = hi - lo
+    if gap == 0.0 { return Hsl { h: 0.0, s: 0.0, l } }
+    let s = if l <= 0.5 { gap / (hi + lo) } else { gap / (2.0 - hi - lo) }
+    let sixths = if hi == c.r {
+        (c.g - c.b) / gap
+    } else if hi == c.g {
+        (c.b - c.r) / gap + 2.0
+    } else {
+        (c.r - c.g) / gap + 4.0
+    }
+    Hsl { h: wrapped(sixths / 6.0), s, l }
+}
+
+/// One channel, `t` turns round from where it peaks.
+priv fn channel(p: f32, q: f32, t: f32) -> f32 {
+    let at = wrapped(t) * 6.0
+    if at < 1.0 {
+        p + (q - p) * at
+    } else if at < 3.0 {
+        q
+    } else if at < 4.0 {
+        p + (q - p) * (4.0 - at)
+    } else {
+        p
+    }
+}
+
+/// The colour of a hue, with the saturation and the lightness kept in range.
+pub fn Hsl.colour(c: Hsl) -> Colour {
+    let s = clamp(c.s, 0.0, 1.0)
+    let l = clamp(c.l, 0.0, 1.0)
+    let q = if l <= 0.5 { l * (1.0 + s) } else { l + s - l * s }
+    let p = 2.0 * l - q
+    Colour {
+        r: channel(p, q, c.h + 1.0 / 3.0),
+        g: channel(p, q, c.h),
+        b: channel(p, q, c.h - 1.0 / 3.0),
+    }
+}

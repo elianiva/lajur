@@ -38,10 +38,11 @@ export default defineConfig({
   plugins: [lajurLogic()],
   server: { host: true, port, strictPort: true, allowedHosts: [".onamp.dev"] },
   preview: { host: true, port, strictPort: true, allowedHosts: [".onamp.dev"] },
-  // The game, and the lab that shows every model, and the town.
+  // The game, and the lab that shows every model, the town, and the
+  // stage the WebGPU renderer is tried on.
   build: {
     rollupOptions: {
-      input: { game: resolve("index.html"), lab: resolve("lab.html"), town: resolve("town.html") },
+      input: ["index.html", "lab.html", "town.html", "stage.html"].map((page) => resolve(page)),
     },
   },
   // A worker waits for the model to load, which a classic script cannot do.

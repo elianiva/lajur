@@ -1,0 +1,286 @@
+// Looks: one city, several art directions.
+//
+// A look repaints every surface by its role, sets the light, and says how the
+// finished frame is inked and graded. Nothing here is a rule.
+namespace render
+
+/// Light from the sky above and off the ground below.
+@derive(Copy)
+pub struct Hemi { sky: u32, ground: u32, strength: f32 }
+
+/// The sun; (x, y, z) is where it stands from what it lights.
+@derive(Copy)
+pub struct Sun { colour: u32, strength: f32, x: f32, y: f32, z: f32 }
+
+/// A shift of every colour. `pastel` is how far it moves to white.
+@derive(Copy)
+pub struct Tint { saturation: f32, lightness: f32, hue: f32, pastel: f32 }
+
+@derive(Copy)
+pub struct Band { lo: f32, hi: f32 }
+
+/// A paintbox: every colour moves `pull` of the way to its nearest hue, and its
+/// saturation and lightness are kept in one band, so many palettes read as one.
+/// A box with no hues leaves the colours alone.
+pub struct Paintbox { hues: Vec<f32>, pull: f32, saturation: Band, lightness: Band }
+
+/// A colour for a role, in place of the paint's own.
+pub struct Role { role: str, colour: u32 }
+
+/// How the toon bands look. `softness` runs from 0, a hard edge, to 1, a smooth
+/// ramp. `stain` is how much of `shadow` the dark bands take. `wrap` is how far
+/// the light goes round into the shade; at 0 the bands run over the whole turn.
+@derive(Copy)
+pub struct Shade {
+    softness: f32,
+    shadow: u32,
+    stain: f32,
+    rim: f32,
+    rim_colour: u32,
+    rim_power: f32,
+    wrap: f32,
+}
+
+/// Outlines. With `own`, each surface is inked in a darker shade of itself.
+/// `width` is in art pixels.
+@derive(Copy)
+pub struct Ink {
+    own: bool,
+    colour: u32,
+    width: f32,
+    strength: f32,
+    silhouette: f32,
+    crease: f32,
+}
+
+@derive(Copy)
+pub struct Grade {
+    saturation: f32,
+    contrast: f32,
+    warmth: f32,
+    posterize: f32,
+    vignette: f32,
+}
+
+/// `bands` is 0 for physical shading. `pixel` is screen pixels for each art
+/// pixel.
+pub struct Look {
+    key: str,
+    name: str,
+    sky: u32,
+    hemi: Hemi,
+    sun: Sun,
+    bands: u32,
+    tint: Tint,
+    roles: Vec<Role>,
+    paintbox: Paintbox,
+    shade: Shade,
+    ink: Ink,
+    pixel: u32,
+    grade: Grade,
+    night: bool,
+}
+
+const PLAIN: Shade = Shade {
+    softness: 0.0,
+    shadow: 0xffffff,
+    stain: 0.0,
+    rim: 0.0,
+    rim_colour: 0xffffff,
+    rim_power: 3.0,
+    wrap: 0.0,
+}
+
+priv fn as_painted() -> Paintbox {
+    let all = Band { lo: 0.0, hi: 1.0 }
+    Paintbox { hues: [], pull: 0.0, saturation: all, lightness: all }
+}
+
+priv fn pen(colour: u32, width: f32, strength: f32) -> Ink {
+    Ink { own: false, colour, width, strength, silhouette: 1.0, crease: 0.85 }
+}
+
+/// What ships: a model on a table. Warm paper behind it, pale stone underfoot,
+/// one smooth ramp round every form, no ink.
+priv fn maket() -> Look {
+    Look {
+        key: "maket",
+        name: "Maket",
+        sky: 0xf4ecdd,
+        hemi: Hemi { sky: 0xfff6e6, ground: 0x9a9288, strength: 0.65 },
+        sun: Sun { colour: 0xffe6bd, strength: 3.6, x: -0.56, y: 0.74, z: 0.37 },
+        bands: 8,
+        tint: Tint { saturation: 0.98, lightness: 0.0, hue: 0.004, pastel: 0.06 },
+        roles: [
+            Role { role: "asphalt", colour: 0x8f8578 },
+            Role { role: "concrete", colour: 0xdcd2be },
+            Role { role: "plinth", colour: 0xd9bd93 },
+            Role { role: "water", colour: 0x4fb4d4 },
+        ],
+        paintbox: Paintbox {
+            hues: [0.02, 0.1, 0.3, 0.55],
+            pull: 0.5,
+            saturation: Band { lo: 0.2, hi: 0.55 },
+            lightness: Band { lo: 0.34, hi: 0.86 },
+        },
+        shade: Shade {
+            softness: 1.0,
+            shadow: 0x7c7186,
+            stain: 0.45,
+            rim: 0.0,
+            rim_colour: 0xfff4e0,
+            rim_power: 2.4,
+            wrap: 0.15,
+        },
+        ink: Ink { own: true, crease: 0.5, ..pen(0, 1.2, 0.0) },
+        pixel: 1,
+        grade: Grade { saturation: 1.12, contrast: 1.18, warmth: 0.1, posterize: 0.0, vignette: 0.04 },
+        night: false,
+    }
+}
+
+priv fn komik() -> Look {
+    Look {
+        key: "komik",
+        name: "Komik",
+        sky: 0x86dcff,
+        hemi: Hemi { sky: 0xe6f6ff, ground: 0x9c8f70, strength: 1.7 },
+        sun: Sun { colour: 0xfff4dc, strength: 2.3, x: -0.8, y: 2.0, z: 1.0 },
+        bands: 3,
+        tint: Tint { saturation: 1.1, lightness: 0.02, hue: 0.0, pastel: 0.0 },
+        roles: [],
+        paintbox: as_painted(),
+        shade: PLAIN,
+        ink: pen(0x1c2040, 1.6, 1.0),
+        pixel: 1,
+        grade: Grade { saturation: 1.06, contrast: 1.04, warmth: 0.2, posterize: 0.0, vignette: 0.0 },
+        night: false,
+    }
+}
+
+priv fn diorama() -> Look {
+    Look {
+        key: "diorama",
+        name: "Diorama",
+        sky: 0xcfe6dc,
+        hemi: Hemi { sky: 0xe9f3ff, ground: 0x7c7a5c, strength: 1.25 },
+        sun: Sun { colour: 0xfff0d4, strength: 2.8, x: -0.9, y: 2.0, z: 0.8 },
+        bands: 0,
+        tint: Tint { saturation: 0.92, lightness: -0.04, hue: 0.0, pastel: 0.0 },
+        roles: [],
+        paintbox: as_painted(),
+        shade: PLAIN,
+        ink: pen(0x262a33, 1.0, 0.85),
+        pixel: 3,
+        grade: Grade { saturation: 1.05, contrast: 1.1, warmth: 0.1, posterize: 22.0, vignette: 0.0 },
+        night: false,
+    }
+}
+
+priv fn senja() -> Look {
+    Look {
+        key: "senja",
+        name: "Senja",
+        sky: 0xffc8a0,
+        hemi: Hemi { sky: 0xffd9be, ground: 0x6c4f86, strength: 1.15 },
+        sun: Sun { colour: 0xffb070, strength: 3.1, x: -1.7, y: 0.85, z: 0.5 },
+        bands: 4,
+        tint: Tint { saturation: 1.1, lightness: 0.0, hue: -0.012, pastel: 0.0 },
+        roles: [],
+        paintbox: as_painted(),
+        shade: PLAIN,
+        ink: pen(0x5b2c33, 1.4, 0.75),
+        pixel: 1,
+        grade: Grade { saturation: 1.08, contrast: 1.05, warmth: 1.0, posterize: 0.0, vignette: 0.45 },
+        night: false,
+    }
+}
+
+priv fn mainan() -> Look {
+    Look {
+        key: "mainan",
+        name: "Mainan",
+        sky: 0xc4f2e6,
+        hemi: Hemi { sky: 0xffffff, ground: 0xb8b0d8, strength: 2.0 },
+        sun: Sun { colour: 0xffffff, strength: 1.7, x: -0.6, y: 2.0, z: 1.1 },
+        bands: 2,
+        tint: Tint { saturation: 0.9, lightness: 0.04, hue: 0.0, pastel: 0.3 },
+        roles: [],
+        paintbox: as_painted(),
+        shade: PLAIN,
+        ink: Ink { own: true, ..pen(0, 1.8, 1.0) },
+        pixel: 1,
+        grade: Grade { saturation: 1.0, contrast: 0.97, warmth: 0.0, posterize: 0.0, vignette: 0.0 },
+        night: false,
+    }
+}
+
+priv fn malam() -> Look {
+    Look {
+        key: "malam",
+        name: "Malam",
+        sky: 0x1d2552,
+        hemi: Hemi { sky: 0x7484e0, ground: 0x221a3a, strength: 1.0 },
+        sun: Sun { colour: 0xa8b8ff, strength: 0.9, x: 1.0, y: 2.0, z: 0.6 },
+        bands: 3,
+        tint: Tint { saturation: 0.9, lightness: -0.1, hue: 0.02, pastel: 0.0 },
+        roles: [],
+        paintbox: as_painted(),
+        shade: PLAIN,
+        ink: pen(0x0a0d22, 1.4, 0.9),
+        pixel: 1,
+        grade: Grade { saturation: 1.12, contrast: 1.06, warmth: -0.2, posterize: 0.0, vignette: 0.35 },
+        night: true,
+    }
+}
+
+/// Every look, what ships first.
+pub fn looks() -> Vec<Look> { [maket(), komik(), diorama(), senja(), mainan(), malam()] }
+
+// ===========================================================================
+// Painting a surface
+// ===========================================================================
+
+/// The signed way round from one hue to another, from -0.5 to 0.5.
+priv fn way(from: f32, to: f32) -> f32 { wrapped(to - from + 0.5) - 0.5 }
+
+pub fn Paintbox.mix(box: Paintbox, c: Colour) -> Colour {
+    if box.hues.is_empty() { return c }
+    let was = c.hsl()
+    let nearest: f32 = 1.0
+    for hue in box.hues {
+        let turn = way(was.h, hue)
+        if turn.abs() < nearest.abs() { nearest = turn }
+    }
+    Hsl {
+        h: was.h + nearest * box.pull,
+        s: clamp(was.s, box.saturation.lo, box.saturation.hi),
+        l: clamp(was.l, box.lightness.lo, box.lightness.hi),
+    }.colour()
+}
+
+pub fn Tint.shift(t: Tint, c: Colour) -> Colour {
+    let was = c.hsl()
+    let moved = Hsl { h: was.h + t.hue, s: was.s * t.saturation, l: was.l + t.lightness }
+    moved.colour().toward(WHITE, t.pastel)
+}
+
+const WINDOW_LIGHT: u32 = 0xffc45e
+
+/// What a surface shows and what it gives off.
+@derive(Copy)
+pub struct Coat { colour: Colour, glow: Colour }
+
+/// A paint as this look shows it. At night the windows and lamps are lit.
+pub fn Look.coat(look: Look, paint: draw.model.Paint) -> Coat {
+    if look.night && (paint.role == "glow" || paint.role == "lamp") {
+        let lit = colour(WINDOW_LIGHT)
+        return Coat { colour: lit, glow: lit.times(if paint.role == "lamp" { 2.2 } else { 1.1 }) }
+    }
+    let hex = paint.colour
+    for r in look.roles { if r.role == paint.role { hex = r.colour } }
+    Coat {
+        colour: look.tint.shift(look.paintbox.mix(colour(hex))),
+        glow: colour(paint.emissive),
+    }
+}

@@ -1,0 +1,132 @@
+// Models as the graphics card reads them.
+//
+// A corner is seven words: its place, its normal in two words, its spot on a
+// board's picture, and the number of its paint. The paint travels with the
+// corner, so a model of many paints is still one draw.
+namespace render
+
+pub const CORNER_WORDS: u32 = 7
+
+/// The paints in use. A paint's number is its place here.
+pub struct Paints { list: Vec<draw.model.Paint> }
+
+/// What the ground is laid with, always the first paints, so that a worker and
+/// the page give them the same numbers.
+priv const GROUND: [draw.model.Material; 10] = [
+    .Ground, .Field, .Walk, .Paving, .Grass, .Concrete, .Kerb, .Water, .Lane, .Asphalt,
+]
+
+pub fn Paints.new() -> Paints {
+    let paints = Paints { list: [] }
+    for m in GROUND { let _ = paints.number(draw.model.paint(m)) }
+    let _ = paints.number(draw.model.paint(.Paint))
+    paints
+}
+
+pub fn Paints.number(mut paints: Paints, move paint: draw.model.Paint) -> u32 {
+    for k in 0..paints.list.len() { if paints.list[k] == paint { return k.to_u32() } }
+    paints.list.push(move paint)
+    (paints.list.len() - 1).to_u32()
+}
+
+/// Corners of a shape, and the ball about its middle that holds them all.
+@derive(Copy)
+pub struct Shape { first: u32, count: u32, middle: math.Vec3, radius: f32, size: math.Vec3 }
+
+/// The corners of many shapes, one after another.
+pub struct Corners { words: Vec<u32> }
+
+pub fn Corners.count(c: Corners) -> u32 { c.words.len().to_u32() / CORNER_WORDS }
+
+/// Two numbers from -1 to 1 in one word.
+priv fn snorm2(a: f32, b: f32) -> u32 { snorm(a) | snorm(b) << 16 }
+
+@overflow(wrap)
+priv fn snorm(x: f32) -> u32 {
+    let near = (clamp(x, -1.0, 1.0).abs() * 32767.0 + 0.5).to_u32()
+    (if x < 0.0 { 0 - near } else { near }) & 0xffff
+}
+
+/// Two numbers from 0 to 1 in one word.
+priv fn unorm2(a: f32, b: f32) -> u32 { unorm(a) | unorm(b) << 16 }
+
+priv fn unorm(x: f32) -> u32 { (clamp(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32() }
+
+pub fn Corners.push(mut c: Corners, p: math.Vec3, n: math.Vec3, spot: u32, paint: u32) {
+    c.words.push(p.x.to_bits())
+    c.words.push(p.y.to_bits())
+    c.words.push(p.z.to_bits())
+    c.words.push(snorm2(n.x, n.y))
+    c.words.push(snorm2(n.z, 0.0))
+    c.words.push(spot)
+    c.words.push(paint)
+}
+
+priv fn single(v: draw.model.Vec3) -> math.Vec3 {
+    math.Vec3.new(v.x.to_f32(), v.y.to_f32(), v.z.to_f32())
+}
+
+/// A paint seen from both sides is laid twice, the second time turned over, so
+/// one pipeline that hides far sides draws everything.
+priv fn Corners.lay(mut c: Corners, corners: [draw.model.Corner], paint: draw.model.Paint, number: u32) {
+    let k: u64 = 0
+    while k + 2 < corners.len() {
+        let three = [corners[k], corners[k + 1], corners[k + 2]]
+        let flat = three[1].p.minus(three[0].p).cross(three[2].p.minus(three[0].p)).unit()
+        for q in three {
+            let n = if paint.faceted { flat } else { q.n }
+            c.push(single(q.p), single(n), unorm2(q.u.to_f32(), q.v.to_f32()), number)
+        }
+        if paint.both_sides {
+            for at in [0u64, 2, 1] {
+                let q = three[at]
+                let n = if paint.faceted { flat } else { q.n }
+                c.push(single(q.p), single(n.times(-1.0)), unorm2(q.u.to_f32(), q.v.to_f32()), number)
+            }
+        }
+        k += 3
+    }
+}
+
+/// The shape laid since corner `first`.
+pub fn Corners.since(c: Corners, first: u32) -> Shape {
+    let count = c.count() - first
+    let hold = math.Aabb.EMPTY
+    for k in first..first + count { hold = hold.expand(c.place(k)) }
+    let middle = hold.center()
+    let far: f32 = 0.0
+    for k in first..first + count { far = base.fmax(far, c.place(k).sub(middle).length_sq()) }
+    Shape { first, count, middle, radius: std.f32.sqrt(far), size: hold.extents() }
+}
+
+priv fn Corners.place(c: Corners, k: u32) -> math.Vec3 {
+    let at = k * CORNER_WORDS
+    math.Vec3.new(
+        std.f32.from_bits(c.words[at]),
+        std.f32.from_bits(c.words[at + 1]),
+        std.f32.from_bits(c.words[at + 2]),
+    )
+}
+
+/// A model without its wheels.
+pub fn Corners.model(mut c: Corners, mut paints: Paints, model: draw.model.Model) -> Shape {
+    let first = c.count()
+    for part in model.parts {
+        let paint = draw.model.paint(part.material)
+        let number = paints.number(paint.clone())
+        c.lay(part.corners, paint, number)
+    }
+    c.since(first)
+}
+
+/// A wheel about its own hub, its axle along x.
+pub fn Corners.wheel(mut c: Corners, mut paints: Paints, rim: draw.model.Rim) -> Shape {
+    let first = c.count()
+    let axle = draw.model.at([0.0, 0.0, 0.0]).about_z(std.f64.PI / 2.0)
+    let round: Vec<draw.model.Corner> = []
+    for q in draw.model.drum(rim.radius, rim.radius, rim.width, rim.sides, std.f64.TAU) { round.push(axle.put(q)) }
+    let paint = draw.model.paint(rim.material)
+    let number = paints.number(paint.clone())
+    c.lay(round, paint, number)
+    c.since(first)
+}

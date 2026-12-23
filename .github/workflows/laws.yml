@@ -19,6 +19,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang lld
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Fetch the model's packages
+        working-directory: blood
+        run: blood pkg fetch
       - name: Check the model
         working-directory: blood
         run: blood check --all-errors
@@ -49,6 +52,9 @@ jobs:
           echo "$HOME/.local/share/vite-plus/bin" >> "$GITHUB_PATH"
       - name: Install packages
         run: vp install
+      - name: Fetch the model's packages
+        working-directory: blood
+        run: blood pkg fetch
       - name: Match the types to the compiled model
         run: vp run contract
       - name: Format, lint and types

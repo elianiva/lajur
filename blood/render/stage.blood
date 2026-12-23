@@ -1,0 +1,203 @@
+// What stands in the world, and which of it a frame draws.
+//
+// A shape's corners lie in a block of the card's memory. Block 0 holds the
+// models, and stays; others hold the ground of a cell, and go with it. A thing
+// is a shape in a place. Things of one shape are drawn together.
+namespace render
+
+/// Where a thing stands: the shape's axes in the world, scaled, and its origin.
+@derive(Copy)
+pub struct Stand { x: math.Vec3, y: math.Vec3, z: math.Vec3, at: math.Vec3 }
+
+pub fn stand(at: math.Vec3) -> Stand { Stand { x: math.Vec3.X, y: math.Vec3.Y, z: math.Vec3.Z, at } }
+
+/// Turned about the upright axis through its origin, radians.
+pub fn Stand.turned(s: Stand, a: f32) -> Stand {
+    let c = std.f32.cos(a)
+    let n = std.f32.sin(a)
+    Stand { x: s.x.scale(c).sub(s.z.scale(n)), z: s.x.scale(n).add(s.z.scale(c)), ..s }
+}
+
+pub fn Stand.scaled(s: Stand, x: f32, y: f32, z: f32) -> Stand {
+    Stand { x: s.x.scale(x), y: s.y.scale(y), z: s.z.scale(z), ..s }
+}
+
+/// A direction of the shape, in the world.
+pub fn Stand.way(s: Stand, v: math.Vec3) -> math.Vec3 {
+    s.x.scale(v.x).add(s.y.scale(v.y)).add(s.z.scale(v.z))
+}
+
+pub fn Stand.put(s: Stand, p: math.Vec3) -> math.Vec3 { s.at.add(s.way(p)) }
+
+/// The place, in the world, of what stands at `s` on something that stands at
+/// `on`.
+pub fn Stand.on(s: Stand, on: Stand) -> Stand {
+    Stand { x: on.way(s.x), y: on.way(s.y), z: on.way(s.z), at: on.put(s.at) }
+}
+
+/// `tint` multiplies the paint, and `alpha` is how solid it is.
+@derive(Copy)
+pub struct Thing { shape: u32, stand: Stand, tint: Colour, alpha: f32 }
+
+pub fn thing(shape: u32, stand: Stand) -> Thing { Thing { shape, stand, tint: WHITE, alpha: 1.0 } }
+
+@derive(Copy)
+pub struct Held { block: u32, shape: Shape }
+
+pub struct Stage {
+    look: Look,
+    paints: Paints,
+    /// The corners of block 0.
+    corners: Corners,
+    shapes: Vec<Held>,
+    things: Vec<Thing>,
+}
+
+/// Half the side of the land under everything, out to the fog.
+const LAND: f32 = 600.0
+
+/// The land, a little under y = 0, and nothing on it. It is the first thing.
+pub fn Stage.new(look: u32) -> Stage {
+    let paints = Paints.new()
+    let corners = Corners { words: [] }
+    let ground = paints.number(draw.model.paint(.Ground))
+    for (x, z) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+        corners.push(math.Vec3.new(x * LAND, 0.0, z * LAND), math.Vec3.Y, 0, ground)
+    }
+    let land = Held { block: 0, shape: corners.since(0) }
+    let under = thing(0, stand(math.Vec3.new(0.0, -0.05, 0.0)))
+    Stage { look: looks()[look].clone(), paints, corners, shapes: [land], things: [under] }
+}
+
+/// Stand a model somewhere, on its wheels if it has any.
+pub fn Stage.model(mut s: Stage, model: draw.model.Model, place: Stand) {
+    s.shapes.push(Held { block: 0, shape: s.corners.model(mut s.paints, model) })
+    s.things.push(thing((s.shapes.len() - 1).to_u32(), place))
+    for rim in model.rims {
+        s.shapes.push(Held { block: 0, shape: s.corners.wheel(mut s.paints, rim) })
+        let hub = math.Vec3.new(rim.at[0].to_f32(), rim.at[1].to_f32(), rim.at[2].to_f32())
+        let wheel = stand(hub).turned(rim.yaw.to_f32()).on(place)
+        s.things.push(thing((s.shapes.len() - 1).to_u32(), wheel))
+    }
+}
+
+/// Corners `first` and on of a block, for things `from` and on of the frame.
+@derive(Copy, wire.Wire)
+pub struct Draw { block: u32, first: u32, count: u32, from: u32, things: u32 }
+
+/// A box the view or the sun looks through, `mid` its middle and the others
+/// its unit axes and half sizes.
+@derive(Copy)
+pub struct Sight {
+    mid: math.Vec3,
+    right: math.Vec3,
+    up: math.Vec3,
+    ahead: math.Vec3,
+    half: math.Vec3,
+}
+
+/// Whether any of a ball may be in sight.
+pub fn Sight.sees(s: Sight, middle: math.Vec3, radius: f32) -> bool {
+    let to = middle.sub(s.mid)
+    s.right.dot(to).abs() <= s.half.x + radius && s.up.dot(to).abs() <= s.half.y + radius && s.ahead.dot(
+        to,
+    ).abs() <= s.half.z + radius
+}
+
+priv fn longest(s: Stand) -> f32 {
+    std.f32.sqrt(base.fmax(base.fmax(s.x.length_sq(), s.y.length_sq()), s.z.length_sq()))
+}
+
+/// The things in sight, gathered by shape. Their words go on the end of `out`:
+/// the three rows of the place, then the tint.
+pub fn Stage.gather(stage: Stage, sight: Sight, mut out: Vec<f32>) -> Vec<Draw> {
+    let counts: Vec<u32> = std.Vec.filled(stage.shapes.len(), 0u32)
+    let seen: Vec<u32> = []
+    for k in 0..stage.things.len() {
+        let t = stage.things[k]
+        let shape = stage.shapes[t.shape].shape
+        if sight.sees(t.stand.put(shape.middle), shape.radius * longest(t.stand)) {
+            seen.push(k.to_u32())
+            counts[t.shape] += 1
+        }
+    }
+    let draws: Vec<Draw> = []
+    let next: Vec<u32> = []
+    let from = (out.len() / 16).to_u32()
+    for k in 0..counts.len() {
+        next.push(from)
+        if counts[k] == 0 { continue }
+        let held = stage.shapes[k]
+        draws.push(Draw { block: held.block, first: held.shape.first, count: held.shape.count, from, things: counts[k] })
+        from += counts[k]
+    }
+    for _ in 0..seen.len() * 16 { out.push(0.0) }
+    for k in seen {
+        let t = stage.things[k]
+        put(mut out, next[t.shape].to_u64() * 16, t)
+        next[t.shape] += 1
+    }
+    draws
+}
+
+priv fn put(mut out: Vec<f32>, at: u64, t: Thing) {
+    let s = t.stand
+    let words = [
+        s.x.x, s.y.x, s.z.x, s.at.x,
+        s.x.y, s.y.y, s.z.y, s.at.y,
+        s.x.z, s.y.z, s.z.z, s.at.z,
+        t.tint.r, t.tint.g, t.tint.b, t.alpha,
+    ]
+    for k in 0..16 { out[at + k] = words[k] }
+}
+
+// ===========================================================================
+// Paints on the card
+// ===========================================================================
+
+/// A paint as the look shows it. `board` is the picture's number plus one, or 0
+/// for a plain surface.
+@derive(Copy, wire.Wire)
+pub struct Row {
+    colour: Colour,
+    roughness: f32,
+    glow: Colour,
+    metalness: f32,
+    board: u32,
+    spare_a: u32,
+    spare_b: u32,
+    spare_c: u32,
+}
+
+pub fn Stage.rows(stage: Stage) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let boards: u32 = 0
+    for p in stage.paints.list {
+        let coat = stage.look.coat(p)
+        let board: u32 = 0
+        if !p.board.text.is_empty() {
+            boards += 1
+            board = boards
+        }
+        out.push(
+            Row {
+                colour: coat.colour,
+                roughness: p.roughness,
+                glow: coat.glow,
+                metalness: p.metalness,
+                board,
+                spare_a: 0,
+                spare_b: 0,
+                spare_c: 0,
+            },
+        )
+    }
+    out
+}
+
+/// The boards whose pictures the page draws, in the order of their numbers.
+pub fn Stage.boards(stage: Stage) -> Vec<draw.model.Board> {
+    let out: Vec<draw.model.Board> = []
+    for p in stage.paints.list { if !p.board.text.is_empty() { out.push(p.board.clone()) } }
+    out
+}

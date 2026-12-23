@@ -1,5 +1,6 @@
 /// lajur's laws and the game that keeps them.
 Package {
     name: "lajur"
-    ffi: Ffi { symbols: ["shift_*", "rule_*", "world_*", "town_*", "draw_*"] }
+    ffi: Ffi { symbols: ["shift_*", "rule_*", "world_*", "town_*", "draw_*", "stage_*"] }
+    deps: [Dep { name: "math", source: .Blood }]
 }

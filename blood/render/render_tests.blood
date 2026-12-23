@@ -1,0 +1,81 @@
+// What the page relies on: which things a frame draws, where, and in what words.
+namespace render
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.0001 }
+
+/// Ten metres a side, looking down on (0, 0, 0) from above and behind.
+priv fn camera(x: f32) -> Camera {
+    Camera {
+        eye: math.Vec3.new(x, 20.0, 20.0),
+        target: math.Vec3.new(x, 0.0, 0.0),
+        height: 10.0,
+        aspect: 1.0,
+        near: 1.0,
+        far: 100.0,
+        ratio: 1.0,
+    }
+}
+
+priv fn frame(stage: Stage, x: f32) -> Frame {
+    let lamp = Lamp { about: math.Vec3.new(x, 0.0, 0.0), turn: 0.0, away: 50.0, reach: 20.0, near: 1.0, far: 100.0 }
+    stage.frame(camera(x), lamp, Fog { near: 90.0, far: 100.0 })
+}
+
+/// A point through the first matrix of a frame.
+priv fn clip(n: [f32], x: f32, y: f32, z: f32) -> math.Vec3 {
+    let row = [0u64, 1, 2]
+    let out: Vec<f32> = []
+    for k in row { out.push(n[k] * x + n[k + 4] * y + n[k + 8] * z + n[k + 12]) }
+    math.Vec3.new(out[0], out[1], out[2])
+}
+
+test "a colour goes to hue, saturation and lightness and back" {
+    for hex in [0x4b4f5cu32, 0xffc93c, 0x48c6e8, 0xe8382f, 0x9ad94e, 0xffffff, 0x000000] {
+        let c = colour(hex)
+        let back = c.hsl().colour()
+        assert(near(c.r, back.r) && near(c.g, back.g) && near(c.b, back.b))
+    }
+}
+
+test "things out of sight are not drawn, and copies of a shape are one draw" {
+    let stage = Stage.new(0)
+    stage.model(draw.model.build(.Tong, 0.5, .None), stand(math.Vec3.ZERO))
+    let shape = (stage.shapes.len() - 1).to_u32()
+    stage.things.push(thing(shape, stand(math.Vec3.new(2.0, 0.0, 0.0))))
+    stage.things.push(thing(shape, stand(math.Vec3.new(200.0, 0.0, 0.0))))
+    let here = frame(stage, 0.0)
+    let last = here.seen[here.seen.len() - 1]
+    assert(here.seen.len() == 2 && last.things == 2)
+    let there = frame(stage, 200.0)
+    assert(there.seen[there.seen.len() - 1].things == 1)
+    // The row of the thing drawn is the one that stands there.
+    let row = there.seen[there.seen.len() - 1].from.to_u64() * 16
+    assert(near(there.things[row + 3], 200.0))
+}
+
+test "what the camera looks at is the middle of the picture, and up is up" {
+    let n = frame(Stage.new(0), 3.0).numbers
+    let at = clip(n, 3.0, 0.0, 0.0)
+    assert(near(at.x, 0.0) && near(at.y, 0.0) && at.z > 0.0 && at.z < 1.0)
+    assert(clip(n, 4.0, 0.0, 0.0).x > 0.0 && clip(n, 3.0, 1.0, 0.0).y > 0.0)
+    assert(clip(n, 3.0, 1.0, 1.0).z < at.z)
+}
+
+test "a wheel stands on its car whichever way the car is turned" {
+    let car = stand(math.Vec3.new(10.0, 0.0, 5.0)).turned(std.f32.PI / 2.0)
+    let hub = stand(math.Vec3.new(1.0, 0.3, -2.0)).on(car)
+    // A quarter turn takes +x to -z and -z to -x.
+    assert(near(hub.at.x, 8.0) && near(hub.at.y, 0.3) && near(hub.at.z, 4.0))
+}
+
+priv fn corners_in(material: draw.model.Material) -> u32 {
+    let model = draw.model.Model.new()
+    model.piece([1.0, 1.0, 1.0], material, [0.0, 0.0, 0.0])
+    let stage = Stage.new(0)
+    stage.model(model, stand(math.Vec3.ZERO))
+    stage.shapes[1].shape.count
+}
+
+test "a paint seen from both sides is laid twice" {
+    assert(corners_in(.Tarp(0)) == corners_in(.Black) * 2)
+}

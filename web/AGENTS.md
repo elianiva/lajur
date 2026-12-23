@@ -43,7 +43,14 @@ release. Add a tool name to select part of the graph. For example, run
   its colour, `shape.blood` the shapes, `kit.blood` how a model is put together.
   To add a model, write its builder, give it a `Kind` and put it on a shelf in
   `shelf.blood`. `src/assets/models.ts` asks for one by its name on the shelf.
-- `../blood/page.blood` and `../blood/page/town.blood` are the functions the page
+- `../blood/render/` is the WebGPU renderer that replaces three.js. `stage.blood`
+  holds what stands where and gathers the draws, `frame.blood` writes the camera,
+  the sun and the look's numbers, and `scene.wgsl` holds the shaders. The structs
+  at the top of `scene.wgsl` mirror what those files write, so change both
+  together. `src/gpu/card.ts` only uploads and draws. `/stage.html` shows it; the
+  game, the lab and the town still use three.js and `src/render/look.ts`, whose
+  looks `look.blood` repeats until they move.
+- `../blood/page.blood` and the files in `../blood/page/` are the functions the page
   calls. Add one there when the page needs another, and declare it in
   `src/model/wasm.ts`. `vp run contract` fails when the two disagree.
 - `src/model/` loads the module and reads its words. The shift stays in the module

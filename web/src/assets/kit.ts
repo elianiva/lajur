@@ -17,7 +17,7 @@ import { model, words } from "../model/wasm.ts";
 const css = (colour: number) => `#${colour.toString(16).padStart(6, "0")}`;
 
 /** The picture of a painted board. It maps onto every face of a box. */
-function picture({ text, ground, ink }: Paint): THREE.Texture {
+export function board({ text, ground, ink }: Pick<Paint, "text" | "ground" | "ink">) {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 64;
@@ -29,7 +29,11 @@ function picture({ text, ground, ink }: Paint): THREE.Texture {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(text, 128, 35, 240);
-  const texture = new THREE.CanvasTexture(canvas);
+  return canvas;
+}
+
+function picture(paint: Paint): THREE.Texture {
+  const texture = new THREE.CanvasTexture(board(paint));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;

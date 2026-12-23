@@ -43,6 +43,27 @@ interface Exports {
   ): number;
   draw_palette(...out: Buffer): number;
 
+  stage_open(look: number): bigint;
+  stage_close(stage: bigint): number;
+  stage_model(stage: bigint, kind: number, seed: number, x: number, z: number, turn: number): void;
+  stage_corners(stage: bigint, ...out: Buffer): number;
+  stage_paints(stage: bigint, ...out: Buffer): number;
+  stage_boards(stage: bigint, ...out: Buffer): number;
+  stage_frame(
+    stage: bigint,
+    eyeX: number,
+    eyeY: number,
+    eyeZ: number,
+    x: number,
+    y: number,
+    z: number,
+    height: number,
+    aspect: number,
+    ratio: number,
+    reach: number,
+    ...out: Buffer
+  ): number;
+
   town_constants(...out: Buffer): number;
   town_bridge(j: number): number;
   town_site(i: number, j: number, seed: Seed, ...out: Buffer): number;
@@ -181,6 +202,18 @@ export class Words {
     const at = byteOffset + this.at;
     this.at += count * 4;
     return new Float32Array(buffer.slice(at, at + count * 4) as ArrayBuffer);
+  }
+
+  /**
+   * A list as it lies in the model's memory, there until the next question.
+   * `size` is the words of one item.
+   */
+  block(size = 1): Uint32Array<ArrayBuffer> {
+    const count = this.u() * size;
+    const { buffer, byteOffset } = this.view;
+    const at = byteOffset + this.at;
+    this.at += count * 4;
+    return new Uint32Array(buffer as ArrayBuffer, at, count);
   }
 
   bool(): boolean {

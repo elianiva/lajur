@@ -1,0 +1,121 @@
+// One frame: the view, the sun, and every number the shaders take.
+namespace render
+
+/// A camera without perspective. `height` is how many metres it sees from the
+/// bottom of the frame to the top, and `ratio` how many pixels of the screen
+/// make one of the page.
+@derive(Copy)
+pub struct Camera {
+    eye: math.Vec3,
+    target: math.Vec3,
+    height: f32,
+    aspect: f32,
+    near: f32,
+    far: f32,
+    ratio: f32,
+}
+
+/// The sun lights `about`, and its shadows reach `reach` metres to each side.
+@derive(Copy)
+pub struct Lamp { about: math.Vec3, turn: f32, away: f32, reach: f32, near: f32, far: f32 }
+
+/// Where the fog starts and where nothing shows through it, in metres ahead of
+/// the camera.
+@derive(Copy)
+pub struct Fog { near: f32, far: f32 }
+
+/// The numbers of `Frame` in `scene.wgsl`, in its order.
+@derive(wire.Wire)
+pub struct Frame {
+    numbers: Vec<f32>,
+    things: Vec<f32>,
+    /// Screen pixels for each one drawn, and whether the outlines are.
+    pixel: u32,
+    inked: bool,
+    /// What the camera sees, and what the sun does.
+    seen: Vec<Draw>,
+    lit: Vec<Draw>,
+}
+
+priv fn sight(eye: math.Vec3, target: math.Vec3, width: f32, height: f32, near: f32, far: f32) -> Sight {
+    let ahead = target.sub(eye).normalize_or_zero()
+    let right = ahead.cross(math.Vec3.Y).normalize_or_zero()
+    let deep = (far - near) / 2.0
+    Sight {
+        mid: eye.add(ahead.scale(near + deep)),
+        right,
+        up: right.cross(ahead),
+        ahead,
+        half: math.Vec3.new(width / 2.0, height / 2.0, deep),
+    }
+}
+
+/// The world to the card's clip space.
+priv fn Sight.clip(s: Sight) -> math.Mat4 {
+    let x = s.right.scale(1.0 / s.half.x)
+    let y = s.up.scale(1.0 / s.half.y)
+    let z = s.ahead.scale(0.5 / s.half.z)
+    math.Mat4.from_cols(
+        math.Vec4 { x: x.x, y: y.x, z: z.x, w: 0.0 },
+        math.Vec4 { x: x.y, y: y.y, z: z.y, w: 0.0 },
+        math.Vec4 { x: x.z, y: y.z, z: z.z, w: 0.0 },
+        math.Vec4 { x: -x.dot(s.mid), y: -y.dot(s.mid), z: 0.5 - z.dot(s.mid), w: 1.0 },
+    )
+}
+
+priv fn put4(mut out: Vec<f32>, x: f32, y: f32, z: f32, w: f32) { for v in [x, y, z, w] { out.push(v) } }
+
+priv fn put_vec(mut out: Vec<f32>, v: math.Vec3, w: f32) { put4(mut out, v.x, v.y, v.z, w) }
+
+priv fn put_colour(mut out: Vec<f32>, c: Colour, w: f32) { put4(mut out, c.r, c.g, c.b, w) }
+
+priv fn put_mat(mut out: Vec<f32>, m: math.Mat4) {
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { put4(mut out, c.x, c.y, c.z, c.w) }
+}
+
+pub fn Stage.frame(stage: Stage, camera: Camera, lamp: Lamp, fog: Fog) -> Frame {
+    let look = stage.look
+    let view = sight(
+        camera.eye,
+        camera.target,
+        camera.height * camera.aspect,
+        camera.height,
+        camera.near,
+        camera.far,
+    )
+    let way = stand(math.Vec3.ZERO).turned(lamp.turn).put(
+        math.Vec3.new(look.sun.x, look.sun.y, look.sun.z).normalize_or_zero(),
+    )
+    let sun = sight(
+        lamp.about.add(way.scale(lamp.away)),
+        lamp.about,
+        lamp.reach * 2.0,
+        lamp.reach * 2.0,
+        lamp.near,
+        lamp.far,
+    )
+
+    let n: Vec<f32> = []
+    put_mat(mut n, view.clip())
+    put_mat(mut n, sun.clip())
+    put_vec(mut n, camera.eye, camera.far - camera.near)
+    put_vec(mut n, view.ahead, camera.near)
+    put_vec(mut n, way, look.bands.to_f32())
+    put_colour(mut n, colour(look.sun.colour).times(look.sun.strength), look.shade.softness)
+    put_colour(mut n, colour(look.hemi.sky).times(look.hemi.strength), look.shade.stain)
+    put_colour(mut n, colour(look.hemi.ground).times(look.hemi.strength), look.shade.wrap)
+    put_colour(mut n, colour(look.shade.shadow), look.shade.rim_power)
+    put_colour(mut n, colour(look.shade.rim_colour).times(look.shade.rim), camera.height)
+    put_colour(mut n, colour(look.sky), fog.near)
+    put_colour(mut n, colour(look.ink.colour), base.bit(look.ink.own).to_f32())
+    let pen = base.fmax(1.0, look.ink.width * (if look.pixel > 1 { 1.0 } else { camera.ratio }))
+    put4(mut n, pen, look.ink.strength, look.ink.silhouette, look.ink.crease)
+    put4(mut n, look.grade.saturation, look.grade.contrast, look.grade.warmth, look.grade.posterize)
+    put4(mut n, look.grade.vignette, fog.far, 0.0, 0.0)
+
+    let things: Vec<f32> = []
+    let seen = stage.gather(view, mut things)
+    let lit = stage.gather(sun, mut things)
+    let inked = look.ink.strength > 0.0
+    Frame { numbers: n, things, pixel: look.pixel, inked, seen, lit }
+}

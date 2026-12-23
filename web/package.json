@@ -19,6 +19,7 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@types/three": "^0.186.0",
+    "@webgpu/types": "^0.1.74",
     "typescript": "~6.0.3",
     "vite": "catalog:",
     "vite-plus": "catalog:"
