@@ -51,7 +51,7 @@ export interface Line {
 }
 
 const LANDS = ["sawah", "kebun", "tree", "comb", "grid", "ring", "shops"] as const;
-const USES = [
+export const USES = [
   "rumah",
   "petak",
   "kos",
@@ -71,8 +71,16 @@ const USES = [
   "puskesmas",
   "spbu",
 ] as const;
-const COURT_USES = ["alun", "pasar", "sekolah", "gudang", "lapangan", "masjid", "pendopo"] as const;
-const SPECIES = ["mangga", "beringin", "flamboyan", "bambu"] as const;
+export const COURT_USES = [
+  "alun",
+  "pasar",
+  "sekolah",
+  "gudang",
+  "lapangan",
+  "masjid",
+  "pendopo",
+] as const;
+export const SPECIES = ["mangga", "beringin", "flamboyan", "bambu"] as const;
 
 export type BlockType = (typeof LANDS)[number];
 export type Use = (typeof USES)[number];

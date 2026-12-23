@@ -26,6 +26,7 @@ interface Exports {
   world_road(seed: Seed, i: number, j: number, east: number, ...out: Buffer): number;
   world_outline(seed: Seed, i: number, j: number, ...out: Buffer): number;
   world_cell(seed: Seed, i: number, j: number, ...out: Buffer): number;
+  world_drawn(seed: Seed, i: number, j: number, ...out: Buffer): number;
 
   town_constants(...out: Buffer): number;
   town_bridge(j: number): number;
@@ -157,6 +158,14 @@ export class Words {
   /** A fraction. */
   f(): number {
     return this.view.getFloat32(this.next(), true);
+  }
+
+  /** `count` fractions in a row, copied out of the model's memory. */
+  floats(count: number): Float32Array<ArrayBuffer> {
+    const { buffer, byteOffset } = this.view;
+    const at = byteOffset + this.at;
+    this.at += count * 4;
+    return new Float32Array(buffer.slice(at, at + count * 4) as ArrayBuffer);
   }
 
   bool(): boolean {

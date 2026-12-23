@@ -1,0 +1,230 @@
+// The flat ground of a cell as triangles: its land, its water, its roads and
+// the paint on them.
+//
+// Positions are metres from the cell's first corner, y up. Every triangle faces
+// up, so the page gives them all one normal.
+namespace draw.ground
+
+/// What a triangle is made of, by the names of the page's materials.
+@derive(Copy, Eq, wire.Wire)
+pub enum Material {
+    Asphalt
+    Lane
+    Paint
+    Walk
+    Paving
+    Ground
+    Grass
+    Field
+    Water
+    Concrete
+    Kerb
+}
+
+@derive(Copy, wire.Wire)
+pub struct Vertex { x: f32, y: f32, z: f32 }
+
+@derive(wire.Wire)
+pub struct Mesh { material: Material, at: Vec<Vertex> }
+
+/// One mesh for each material laid so far.
+pub struct Ground { meshes: Vec<Mesh> }
+
+pub fn Ground.lay(mut g: Ground, material: Material, y: f32, triangles: [game.parcels.Point]) {
+    let k: u64 = 0
+    while k < g.meshes.len() && g.meshes[k].material != material { k += 1 }
+    if k == g.meshes.len() { g.meshes.push(Mesh { material, at: [] }) }
+    for p in triangles { g.meshes[k].at.push(Vertex { x: p.x, y, z: p.z }) }
+}
+
+// ===========================================================================
+// Areas
+// ===========================================================================
+
+/// Whether `p` lies in the triangle a, b, c, which turns the positive way.
+priv fn covers(
+    a: game.parcels.Point,
+    b: game.parcels.Point,
+    c: game.parcels.Point,
+    p: game.parcels.Point,
+) -> bool {
+    game.parcels.cross(a, b, p) >= 0.0 && game.parcels.cross(b, c, p) >= 0.0 && game.parcels.cross(
+        c,
+        a,
+        p,
+    ) >= 0.0
+}
+
+priv fn same(a: game.parcels.Point, b: game.parcels.Point) -> bool { a.x == b.x && a.z == b.z }
+
+/// Twice the signed area of an outline.
+pub fn area2(poly: [game.parcels.Point]) -> f32 {
+    let sum: f32 = 0.0
+    for k in 1..poly.len() { sum += game.parcels.cross(poly[0], poly[k - 1], poly[k]) }
+    sum
+}
+
+/// An outline cut into triangles, corner by corner: a corner comes off when it
+/// turns outward and no other corner lies inside it.
+pub fn triangles(poly: [game.parcels.Point]) -> Vec<game.parcels.Point> {
+    let out: Vec<game.parcels.Point> = []
+    let left: Vec<game.parcels.Point> = []
+    let n = poly.len()
+    let forward = area2(poly) > 0.0
+    for k in 0..n { left.push(poly[if forward { k } else { n - 1 - k }]) }
+    let k: u64 = 0
+    // Corners passed over since the last one came off.
+    let passed: u64 = 0
+    while left.len() > 2 && passed < left.len() {
+        let m = left.len()
+        let a = left[(k + m - 1) % m]
+        let b = left[k % m]
+        let c = left[(k + 1) % m]
+        let turn = game.parcels.cross(a, b, c)
+        let free = turn >= 0.0
+        if turn > 0.0 {
+            for p in left {
+                if !same(p, a) && !same(p, b) && !same(p, c) && covers(a, b, c, p) { free = false }
+            }
+        }
+        if free {
+            // A corner on a straight edge comes off without a triangle.
+            if turn > 0.0 { for p in [a, c, b] { out.push(p) } }
+            let _ = left.remove(k % m) ?? b
+            passed = 0
+        } else {
+            k += 1
+            passed += 1
+        }
+    }
+    out
+}
+
+pub fn Ground.area(mut g: Ground, material: Material, y: f32, poly: [game.parcels.Point]) {
+    g.lay(material, y, triangles(poly))
+}
+
+// ===========================================================================
+// Ribbons
+// ===========================================================================
+
+/// From `a` to `b`: the unit vector, and the length.
+@derive(Copy)
+priv struct Reach { x: f32, z: f32, len: f32 }
+
+priv fn reach(a: game.parcels.Point, b: game.parcels.Point) -> Reach {
+    let len = game.parcels.hypot(b.x - a.x, b.z - a.z)
+    if len == 0.0 { return Reach { x: 0.0, z: 0.0, len } }
+    Reach { x: (b.x - a.x) / len, z: (b.z - a.z) / len, len }
+}
+
+/// A strip along a line, `half` metres to each side.
+pub fn Ground.ribbon(
+    mut g: Ground,
+    material: Material,
+    y: f32,
+    pts: [game.parcels.Point],
+    half: f32,
+) {
+    let out: Vec<game.parcels.Point> = []
+    for k in 1..pts.len() {
+        let a = pts[k - 1]
+        let b = pts[k]
+        let to = reach(a, b)
+        let x = to.x * half
+        let z = to.z * half
+        // Each piece overlaps the next a little, so bends have no cracks.
+        let ex = x * 0.5
+        let ez = z * 0.5
+        let al = game.parcels.Point { x: a.x - ex - z, z: a.z - ez + x }
+        let ar = game.parcels.Point { x: a.x - ex + z, z: a.z - ez - x }
+        let bl = game.parcels.Point { x: b.x + ex - z, z: b.z + ez + x }
+        let br = game.parcels.Point { x: b.x + ex + z, z: b.z + ez - x }
+        for p in [al, br, ar, al, bl, br] { out.push(p) }
+    }
+    g.lay(material, y, out)
+}
+
+// ===========================================================================
+// Paint
+// ===========================================================================
+
+const PAINT_Y: f32 = 0.15
+const PAINT_HALF: f32 = 0.08
+
+/// The line `d` metres to the side of a line.
+pub fn offset(pts: [game.parcels.Point], d: f32) -> Vec<game.parcels.Point> {
+    let out: Vec<game.parcels.Point> = []
+    for k in 0..pts.len() {
+        let before = pts[if k == 0 { 0 } else { k - 1 }]
+        let after = pts[std.num.min(k + 1, pts.len() - 1)]
+        let to = reach(before, after)
+        out.push(game.parcels.Point { x: pts[k].x - to.z * d, z: pts[k].z + to.x * d })
+    }
+    out
+}
+
+pub fn length(pts: [game.parcels.Point]) -> f32 {
+    let sum: f32 = 0.0
+    for k in 1..pts.len() { sum += reach(pts[k - 1], pts[k]).len }
+    sum
+}
+
+priv fn between(a: game.parcels.Point, b: game.parcels.Point, t: f32) -> game.parcels.Point {
+    game.parcels.Point { x: game.parcels.lerp(a.x, b.x, t), z: game.parcels.lerp(a.z, b.z, t) }
+}
+
+/// The part of a line from `from` metres along it to `to`.
+pub fn part(pts: [game.parcels.Point], from: f32, to: f32) -> Vec<game.parcels.Point> {
+    let out: Vec<game.parcels.Point> = []
+    let s: f32 = 0.0
+    for k in 1..pts.len() {
+        let a = pts[k - 1]
+        let b = pts[k]
+        let len = reach(a, b).len
+        let lo = base.fmax(from - s, 0.0)
+        let hi = base.fmin(to - s, len)
+        if lo < hi {
+            if out.is_empty() { out.push(between(a, b, lo / len)) }
+            out.push(between(a, b, hi / len))
+        }
+        s += len
+    }
+    out
+}
+
+/// A painted line `side` metres from the middle; a dashed one is 3 m in every 9.
+@derive(Copy)
+priv struct Stripe { side: f32, dashed: bool }
+
+/// The markings of a main road: an arterial has a dashed centre line, a dashed
+/// line between its two lanes each way and solid edges; a collector has one
+/// lane each way, so a dashed centre and its edges. Every main road ends at a
+/// crossing, so the paint stops short of both ends.
+pub fn Ground.paint(mut g: Ground, kind: u32, pts: [game.parcels.Point]) {
+    let half = game.parcels.road_half(kind)
+    let from = half + 3.0
+    let to = length(pts) - from
+    let edge = half - 0.45
+    let stripes: Vec<Stripe> = [
+        Stripe { side: 0.0, dashed: true },
+        Stripe { side: edge, dashed: false },
+        Stripe { side: -edge, dashed: false },
+    ]
+    if kind == 1 {
+        stripes.push(Stripe { side: 3.25, dashed: true })
+        stripes.push(Stripe { side: -3.25, dashed: true })
+    }
+    for stripe in stripes {
+        let line = offset(pts, stripe.side)
+        if !stripe.dashed {
+            g.ribbon(.Paint, PAINT_Y, part(line, from, to), PAINT_HALF)
+            continue
+        }
+        let at = from
+        while at < to {
+            g.ribbon(.Paint, PAINT_Y, part(line, at, base.fmin(at + 3.0, to)), PAINT_HALF)
+            at += 9.0
+        }
+    }
+}

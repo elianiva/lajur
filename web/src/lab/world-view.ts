@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { City } from "../render/city.ts";
-import { drawn, extent, world } from "../world/world.ts";
+import { drawn } from "../world/drawn.ts";
 import type { View } from "./view.ts";
 
 /**
@@ -14,14 +14,16 @@ const NEAR_PPM = 1.6;
 
 export function worldView(roll: number): View {
   const seed = Math.floor(roll * 4294967296) >>> 0;
-  const w = world(seed, 0, 0, CELLS, CELLS);
   const town = new City();
-  town.add("window", drawn(w));
+  for (let i = 0; i < CELLS; i++)
+    for (let j = 0; j < CELLS; j++) town.add(`${i},${j}`, drawn(seed, i, j));
 
-  const [x0, z0, x1, z1] = extent(w);
+  const bounds = new THREE.Box3().setFromObject(town.group);
+  bounds.min.y = 0;
+  bounds.max.y = 30;
   return {
     group: town.group,
-    bounds: new THREE.Box3(new THREE.Vector3(x0, 0, z0), new THREE.Vector3(x1, 30, z1)),
+    bounds,
     maxZoom: 60,
     shadowFollows: true,
     update(_dt, camera) {

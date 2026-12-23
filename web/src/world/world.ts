@@ -1,4 +1,4 @@
-import { cell, road, type Cell, type Line, type Plan, type Pt } from "./cells.ts";
+import { cell, road, type Cell, type Line, type Plan } from "./cells.ts";
 
 /**
  * A window of cells, i0 ≤ i < i0 + cols and j0 ≤ j < j0 + rows, with their
@@ -43,16 +43,4 @@ export function extent(w: World): [number, number, number, number] {
         z1 = Math.max(z1, p.z);
       }
   return [x0, z0, x1, z1];
-}
-
-/** What a window draws, as plain data, so a worker can make it and post it. */
-export interface Drawn {
-  seed: number;
-  plans: Plan[];
-  lines: Line[];
-  banks: Pt[][];
-}
-
-export function drawn(w: World): Drawn {
-  return { seed: w.seed, plans: w.plans, lines: w.lines, banks: w.cells.flatMap((c) => c.banks) };
 }

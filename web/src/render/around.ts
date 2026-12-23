@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mats } from "../assets/kit.ts";
-import type { Drawn } from "../world/world.ts";
+import type { Drawn } from "../world/drawn.ts";
 import { City } from "./city.ts";
 
 /**

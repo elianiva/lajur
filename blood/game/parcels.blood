@@ -464,6 +464,20 @@ pub fn frame_poly(
     out
 }
 
+/// A river cell is two blocks, one each side of the water; its bank is the
+/// strip of the frame between them.
+pub fn banks_of(c: game.world.Cell) -> Vec<Vec<Point>> {
+    let banks: Vec<Vec<Point>> = []
+    for south in c.blocks {
+        for north in c.blocks {
+            if south.u0 == north.u0 && !south.n_road && !north.s_road && south.v1 < north.v0 {
+                banks.push(frame_poly(c.f, south.u0, south.u1, south.v1, north.v0, 12))
+            }
+        }
+    }
+    banks
+}
+
 pub fn Block.of(b: game.world.Blk, f: game.world.Frame) -> Block {
     let poly = frame_poly(f, b.u0, b.u1, b.v0, b.v1, 12)
     let box = Box.of(poly)

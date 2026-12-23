@@ -37,6 +37,8 @@ release. Add a tool name to select part of the graph. For example, run
   streets into the ways the car drives. `laws_tests.blood` holds the claims.
 - `../blood/game/town/` is the town page's model, in layers: lattice, streets,
   junction, blocks, pavement, split. A layer imports only those before it.
+- `../blood/draw/` makes a cell ready to draw: `ground.blood` its triangles,
+  `cell.blood` where each building and tree stands. `src/world/drawn.ts` reads it.
 - `../blood/page.blood` and `../blood/page/town.blood` are the functions the page
   calls. Add one there when the page needs another, and declare it in
   `src/model/wasm.ts`. `vp run contract` fails when the two disagree.

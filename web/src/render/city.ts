@@ -3,26 +3,21 @@ import { shelf as homes } from "../assets/buildings.ts";
 import { shelf as civic } from "../assets/civic.ts";
 import { bake, mats } from "../assets/kit.ts";
 import { shelf as trees } from "../assets/trees.ts";
-import { ART, COL, LOK, hash, type Line, type Pt } from "../world/cells.ts";
-import { ROAD } from "../world/geometry.ts";
-import type { Drawn } from "../world/world.ts";
+import type { Drawn, GroundMesh } from "../world/drawn.ts";
+import type { Pt } from "../world/cells.ts";
 
 /**
  * The generated world in three dimensions, in two levels of detail.
  *
- * A town holds pieces, each one window of cells. Far: every lot of a piece is
- * a box and every tree a ball, all in one BatchedMesh. Near: the 120 m tiles
- * in view swap their boxes for the shelf's real assets, baked per material
+ * A town holds pieces, each one cell, laid out by `blood/draw/cell.blood`.
+ * Far: every lot of a piece is a box and every tree a ball, all in one
+ * BatchedMesh. Near: the 120 m tiles in view swap their boxes for the shelf's real assets, baked per material
  * into one BatchedMesh each that every piece shares, so draw calls follow the
  * number of materials and not the number of lots. Everything is drawn with the
  * kit's materials, so a look restyles it like any other mesh.
  */
 
 const TILE = 120;
-/** The radius of a turning circle, in metres. */
-const BULB = 5;
-/** Height of the painted lines above the ground. */
-const PAINT_Y = 0.15;
 
 type Part = { material: THREE.Material; geometry: THREE.BufferGeometry };
 type Variant = { parts: Part[]; size: THREE.Vector3; top: THREE.Material };
@@ -56,7 +51,7 @@ const ASSET: Record<string, string> = {
   bambu: "Bambu",
 };
 
-/** Each use, baked in a few variants, centred on its footprint, base at y = 0. */
+/** Each use, baked in the variants the model picks from, centred on its footprint, base at y = 0. */
 function library(): Map<string, Variant[]> {
   const assets = new Map(
     [...homes.assets, ...civic.assets, ...trees.assets].map((a) => [a.name, a]),
@@ -115,150 +110,23 @@ class Batch {
   }
 }
 
-/** Flat ground, one mesh per kit material, so a look can restyle each. */
-class Ground {
-  private buckets = new Map<THREE.Material, number[]>();
-  private push(material: THREE.Material, xs: number[]) {
-    let bucket = this.buckets.get(material);
-    if (!bucket) this.buckets.set(material, (bucket = []));
-    bucket.push(...xs);
-  }
-  area(poly: Pt[], material: THREE.Material, y: number) {
-    const pts = poly.map((p) => new THREE.Vector2(p.x, p.z));
-    const xs: number[] = [];
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(pts, []))
-      for (const k of [a!, c!, b!]) xs.push(pts[k]!.x, y, pts[k]!.y);
-    this.push(material, xs);
-  }
-  ribbon(pts: Pt[], half: number, material: THREE.Material, y: number) {
-    const xs: number[] = [];
-    for (let k = 0; k + 1 < pts.length; k++) {
-      const a = pts[k]!;
-      const b = pts[k + 1]!;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const l = Math.hypot(dx, dz) || 1;
-      const nx = (-dz / l) * half;
-      const nz = (dx / l) * half;
-      // Each piece overlaps the next a little, so bends have no cracks.
-      const ex = (dx / l) * half * 0.5;
-      const ez = (dz / l) * half * 0.5;
-      const q = [
-        [a.x - ex + nx, a.z - ez + nz],
-        [a.x - ex - nx, a.z - ez - nz],
-        [b.x + ex - nx, b.z + ez - nz],
-        [b.x + ex + nx, b.z + ez + nz],
-      ];
-      for (const m of [0, 2, 1, 0, 3, 2]) xs.push(q[m]![0]!, y, q[m]![1]!);
-    }
-    this.push(material, xs);
-  }
-  meshes(): THREE.Mesh[] {
-    return [...this.buckets].map(([material, xs]) => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(xs, 3));
-      g.computeVertexNormals();
-      const mesh = new THREE.Mesh(g, material);
-      mesh.receiveShadow = true;
-      return mesh;
-    });
-  }
+/** Flat ground of one kit material, so a look can restyle it. */
+function groundMesh({ material, at }: GroundMesh, corner: Pt): THREE.Mesh {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(at, 3));
+  const up = new Float32Array(at.length);
+  for (let k = 1; k < up.length; k += 3) up[k] = 1;
+  g.setAttribute("normal", new THREE.BufferAttribute(up, 3));
+  const mesh = new THREE.Mesh(g, mats[material]);
+  mesh.position.set(corner.x, 0, corner.z);
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
-// ---- Painted lines ---------------------------------------------------------------
+// ---- One cell ----------------------------------------------------------
 
-/** The line `d` metres to the side of a polyline. */
-function offset(pts: Pt[], d: number): Pt[] {
-  return pts.map((p, k) => {
-    const a = pts[Math.max(0, k - 1)]!;
-    const b = pts[Math.min(pts.length - 1, k + 1)]!;
-    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    return { x: p.x - ((b.z - a.z) / l) * d, z: p.z + ((b.x - a.x) / l) * d };
-  });
-}
-
-/** The stretches of a polyline from `from` metres to `to`, `on` metres in every `period`. */
-function stretches(pts: Pt[], from: number, to: number, on: number, period: number): Pt[][] {
-  const out: Pt[][] = [];
-  let run: Pt[] = [];
-  let s = 0;
-  const inside = (at: number) => at >= from && at <= to && (at - from) % period < on;
-  for (let k = 0; k + 1 < pts.length; k++) {
-    const a = pts[k]!;
-    const b = pts[k + 1]!;
-    const l = Math.hypot(b.x - a.x, b.z - a.z);
-    for (let t = 0; t < l; t += 0.5) {
-      const p = { x: a.x + ((b.x - a.x) * t) / l, z: a.z + ((b.z - a.z) * t) / l };
-      if (inside(s + t)) run.push(p);
-      else if (run.length) {
-        if (run.length > 1) out.push(run);
-        run = [];
-      }
-    }
-    s += l;
-  }
-  if (run.length > 1) out.push(run);
-  return out;
-}
-
-function length(pts: Pt[]): number {
-  let s = 0;
-  for (let k = 1; k < pts.length; k++)
-    s += Math.hypot(pts[k]!.x - pts[k - 1]!.x, pts[k]!.z - pts[k - 1]!.z);
-  return s;
-}
-
-/**
- * The markings of a main road: an arterial has a dashed centre line, a dashed
- * line between its two lanes each way and solid edges; a collector has one
- * lane each way, so a dashed centre and its edges. Every main road ends at a
- * crossing, so the paint stops short of both ends.
- */
-function paint(ground: Ground, line: Line) {
-  if (!(line.seg || line.cut) || (line.kind !== ART && line.kind !== COL)) return;
-  const half = ROAD[line.kind]!;
-  const cut = half + 3;
-  const to = length(line.pts) - cut;
-  const lines: [number, number, number][] = [
-    [0, 3, 9],
-    [half - 0.45, 1, 1],
-    [-(half - 0.45), 1, 1],
-  ];
-  if (line.kind === ART) lines.push([3.25, 3, 9], [-3.25, 3, 9]);
-  for (const [d, on, period] of lines)
-    for (const run of stretches(d ? offset(line.pts, d) : line.pts, cut, to, on, period))
-      ground.ribbon(run, 0.08, mats.paint, PAINT_Y);
-}
-
-const BLOCK_GROUND: Record<string, THREE.Material> = {
-  sawah: mats.field,
-  kebun: mats.ground,
-  tree: mats.walk,
-  comb: mats.walk,
-  ring: mats.walk,
-  grid: mats.paving,
-  shops: mats.paving,
-};
-const COURT_GROUND: Record<string, THREE.Material> = {
-  alun: mats.walk,
-  lapangan: mats.grass,
-  pasar: mats.paving,
-  sekolah: mats.concrete,
-  gudang: mats.concrete,
-  masjid: mats.kerb,
-  pendopo: mats.kerb,
-};
-const ROAD_MATERIAL: Record<number, THREE.Material> = {
-  [ART]: mats.asphalt,
-  [COL]: mats.asphalt,
-  [LOK]: mats.lane,
-};
-
-/** The height of a road's surface, by class: a main road lies over a lokal street. */
-export const roadY = (kind: number) => 0.14 - kind * 0.01;
-
-// ---- One window of cells ----------------------------------------------------------
-
+type Matrix = THREE.Matrix4;
+type Shape = THREE.BufferGeometry;
 type Placed = [Batch, number][];
 type Item = { farId: number; place: () => Placed };
 type Tile = { box: THREE.Box3; items: Item[]; loaded: Placed | null; seen: number };
@@ -275,119 +143,55 @@ class Piece {
   constructor(town: City, d: Drawn) {
     this.town = town;
     const kinds = town.kinds;
-    // ---- Ground ----------------------------------------------------------------
-    const ground = new Ground();
-    for (const plan of d.plans) {
-      for (const { type, poly } of plan.blocks)
-        ground.area(poly, BLOCK_GROUND[type] ?? mats.walk, 0);
-      for (const c of plan.courts) ground.area(c.poly, COURT_GROUND[c.use] ?? mats.walk, 0.04);
-    }
-    for (const bank of d.banks) ground.area(bank, mats.grass, 0);
-    for (const l of d.lines) if (l.river) ground.ribbon(l.pts, ROAD[0]!, mats.water, 0.06);
-    for (const kind of [LOK, COL, ART])
-      for (const l of d.lines)
-        if (l.kind === kind && !l.river)
-          ground.ribbon(l.pts, ROAD[kind]!, ROAD_MATERIAL[kind]!, roadY(kind));
-    // A dead end is a turning circle, room for a car to come round.
-    for (const l of d.lines)
-      if (l.bulb)
-        ground.area(
-          Array.from({ length: 16 }, (_, k) => ({
-            x: l.bulb!.x + Math.cos((k / 16) * Math.PI * 2) * BULB,
-            z: l.bulb!.z + Math.sin((k / 16) * Math.PI * 2) * BULB,
-          })),
-          ROAD_MATERIAL[LOK]!,
-          roadY(LOK),
-        );
-    for (const l of d.lines) paint(ground, l);
-    this.group.add(...ground.meshes());
+    for (const mesh of d.ground) this.group.add(groundMesh(mesh, d.corner));
 
-    // ---- The far level of detail ----------------------------------------------------
-    const capacity = d.plans.reduce(
-      (s, p) => s + p.lots.length + p.courts.length + p.trees.length,
-      16,
+    // Far, everything is a box or a ball.
+    this.far = new Batch(
+      town.farBase,
+      [town.boxG, town.ballG],
+      d.buildings.length + d.trees.length + 16,
     );
-    this.far = new Batch(town.farBase, [town.boxG, town.ballG], capacity);
     this.group.add(this.far.mesh);
 
-    // ---- Placement ---------------------------------------------------------------
-    const seed = d.seed;
-    const roll3 = (x: number, z: number, salt: number) =>
-      hash(seed, 300 + salt, Math.round(x * 10), Math.round(z * 10));
     const near = town.near;
-    const realAt = (v: Variant, m: THREE.Matrix4) => () =>
-      v.parts.map((p): [Batch, number] => [
-        near.get(p.material)!,
-        near.get(p.material)!.add(p.geometry, m),
-      ]);
-    const X = new THREE.Vector3();
-    const Y = new THREE.Vector3(0, 1, 0);
-    const Z = new THREE.Vector3();
-    const scale = new THREE.Matrix4();
-    const addFar = (geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, top: THREE.Material) => {
-      const id = this.far.add(geometry, matrix);
-      this.farTop[id] = top;
-      return id;
-    };
-
-    // A footprint whose edge a→b faces the street and whose edge d→c runs back
-    // from it. The street side of every asset is its local +x.
-    const building = (use: string, poly: Pt[], a: Pt, b: Pt, dd: Pt, c: Pt) => {
-      const variants = kinds.get(use);
-      if (!variants) return;
-      const cx = poly.reduce((s, p) => s + p.x, 0) / poly.length;
-      const cz = poly.reduce((s, p) => s + p.z, 0) / poly.length;
-      const width = Math.hypot(b.x - a.x, b.z - a.z);
-      const depth = Math.hypot(c.x - dd.x, c.z - dd.z);
-      X.set(-(c.x - dd.x) / depth, 0, -(c.z - dd.z) / depth);
-      Z.crossVectors(X, Y);
-      const basis = new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(cx, 0, cz);
-      const v = variants[Math.floor(roll3(cx, cz, 1) * variants.length)]!;
-      const s = Math.min(depth / v.size.x, width / v.size.z);
-      const real = basis
-        .clone()
-        .multiply(
-          scale.makeScale(
-            Math.min(depth / v.size.x, s * 1.3),
-            s,
-            Math.min(width / v.size.z, s * 1.3),
-          ),
-        );
-      const box = basis
-        .clone()
-        .multiply(scale.makeScale(depth * 0.92, Math.max(1, v.size.y * s), width * 0.92));
-      this.tileOf(cx, cz).items.push({
-        farId: addFar(town.boxG, box, v.top),
-        place: realAt(v, real),
+    const add = (x: number, z: number, v: Variant, real: Matrix, far: Matrix, shape: Shape) => {
+      const farId = this.far.add(shape, far);
+      this.farTop[farId] = v.top;
+      this.tileOf(x, z).items.push({
+        farId,
+        place: () =>
+          v.parts.map((p): [Batch, number] => {
+            const batch = near.get(p.material)!;
+            return [batch, batch.add(p.geometry, real)];
+          }),
       });
     };
-    for (const plan of d.plans) {
-      for (const lot of plan.lots) {
-        const [a, b, c] = lot.poly as [Pt, Pt, Pt];
-        building(lot.use, lot.poly, a, b, b, c);
-      }
-      // Courts are frame rectangles of 8 points a side; a yard holds no building.
-      for (const court of plan.courts) {
-        if (court.yard) continue;
-        const p = court.poly;
-        building(court.use, p, p[0]!, p[8]!, p[8]!, p[16]!);
-      }
-      for (const t of plan.trees) {
-        const variants = kinds.get(t.sp)!;
-        const v = variants[Math.floor(roll3(t.x, t.z, 2) * variants.length)]!;
-        const s = t.r / (Math.max(v.size.x, v.size.z) / 2);
-        const real = new THREE.Matrix4()
-          .makeRotationY(roll3(t.x, t.z, 3) * Math.PI * 2)
-          .setPosition(t.x, 0, t.z)
-          .multiply(scale.makeScale(s, s, s));
-        const ball = new THREE.Matrix4()
-          .makeTranslation(t.x, v.size.y * s - t.r * 0.9, t.z)
-          .multiply(scale.makeScale(t.r, t.r * 0.9, t.r));
-        this.tileOf(t.x, t.z).items.push({
-          farId: addFar(town.ballG, ball, v.top),
-          place: realAt(v, real),
-        });
-      }
+    const scaled = (base: Matrix, x: number, y: number, z: number) =>
+      base.clone().multiply(new THREE.Matrix4().makeScale(x, y, z));
+
+    for (const { kind, variant, x, z, ux, uz, width, depth } of d.buildings) {
+      const v = kinds.get(kind)![variant]!;
+      // The street side of every asset is its local +x.
+      const base = new THREE.Matrix4()
+        .makeBasis(
+          new THREE.Vector3(ux, 0, uz),
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(-uz, 0, ux),
+        )
+        .setPosition(x, 0, z);
+      const sx = depth / v.size.x;
+      const sz = width / v.size.z;
+      const s = Math.min(sx, sz);
+      const real = scaled(base, Math.min(sx, s * 1.3), s, Math.min(sz, s * 1.3));
+      const box = scaled(base, depth * 0.92, Math.max(1, v.size.y * s), width * 0.92);
+      add(x, z, v, real, box, town.boxG);
+    }
+    for (const { kind, variant, x, z, r, turn } of d.trees) {
+      const v = kinds.get(kind)![variant]!;
+      const s = r / (Math.max(v.size.x, v.size.z) / 2);
+      const real = scaled(new THREE.Matrix4().makeRotationY(turn).setPosition(x, 0, z), s, s, s);
+      const crown = new THREE.Matrix4().makeTranslation(x, v.size.y * s - r * 0.9, z);
+      add(x, z, v, real, scaled(crown, r, r * 0.9, r), town.ballG);
     }
   }
 

@@ -261,26 +261,12 @@ priv fn blocks_of(c: game.world.Cell) -> Vec<Block> {
     out
 }
 
-/// A river cell is two blocks, one each side of the water; its bank is the
-/// strip of the frame between them.
-priv fn banks_of(c: game.world.Cell) -> Vec<Vec<game.parcels.Point>> {
-    let banks: Vec<Vec<game.parcels.Point>> = []
-    for south in c.blocks {
-        for north in c.blocks {
-            if south.u0 == north.u0 && !south.n_road && !north.s_road && south.v1 < north.v0 {
-                banks.push(game.parcels.frame_poly(c.f, south.u0, south.u1, south.v1, north.v0, 12))
-            }
-        }
-    }
-    banks
-}
-
 @export("world_cell")
 pub fn world_cell(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
     let c = game.world.cell_of(seed, i, j)
     let plan = game.parcels.plan_of(seed, i, j, c)
     let blocks = blocks_of(c)
-    let banks = banks_of(c)
+    let banks = game.parcels.banks_of(c)
     let answer = CellPlan {
         corner: c.f.a,
         lines: c.lines.clone(),
@@ -291,4 +277,10 @@ pub fn world_cell(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
         trees: plan.trees.clone(),
     }
     give(answer, mut out)
+}
+
+/// One cell, ready to draw.
+@export("world_drawn")
+pub fn world_drawn(seed: u32, i: u32, j: u32, mut out: [u32]) -> u32 {
+    give(draw.cell.drawn(seed, i, j), mut out)
 }

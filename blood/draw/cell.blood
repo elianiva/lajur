@@ -1,0 +1,226 @@
+// One cell of the world, ready to draw: its ground as triangles, and where each
+// building and tree stands.
+//
+// Positions are metres from the cell's first corner. The page still holds the
+// buildings and trees themselves, so it scales each to the size given here.
+namespace draw.cell
+
+/// How many builds of each building and tree the page keeps.
+const VARIANTS: u64 = 3
+
+/// Radius of a turning circle.
+const BULB: f32 = 5.0
+
+/// A footprint: its middle, the unit vector toward its street, its width along
+/// the street and its depth back from it.
+@derive(Copy, wire.Wire)
+pub struct Site { variant: u32, x: f32, z: f32, ux: f32, uz: f32, width: f32, depth: f32 }
+
+@derive(wire.Wire)
+pub struct Lot { usage: game.parcels.Use, site: Site }
+
+@derive(wire.Wire)
+pub struct Court { usage: game.parcels.CourtUse, site: Site }
+
+/// `turn` is in radians.
+@derive(wire.Wire)
+pub struct Tree {
+    sp: game.parcels.Species,
+    variant: u32,
+    x: f32,
+    z: f32,
+    r: f32,
+    turn: f32,
+}
+
+@derive(wire.Wire)
+pub struct Drawn {
+    corner: game.world.Pt,
+    ground: Vec<draw.ground.Mesh>,
+    lots: Vec<Lot>,
+    courts: Vec<Court>,
+    trees: Vec<Tree>,
+}
+
+// ===========================================================================
+// Ground
+// ===========================================================================
+
+priv fn land_material(land: game.world.Land) -> draw.ground.Material {
+    match land {
+        .Sawah => .Field
+        .Kebun => .Ground
+        .Tree | .Comb | .Ring => .Walk
+        .Grid | .Shops => .Paving
+    }
+}
+
+priv fn court_material(usage: game.parcels.CourtUse) -> draw.ground.Material {
+    match usage {
+        .Alun => .Walk
+        .Lapangan => .Grass
+        .Pasar => .Paving
+        .Sekolah | .Gudang => .Concrete
+        .Masjid | .Pendopo => .Kerb
+    }
+}
+
+/// The height of a road's surface: a main road lies over a lokal street.
+priv fn road_y(kind: u32) -> f32 { 0.14 - kind.to_f32() * 0.01 }
+
+priv fn locals(corner: game.world.Pt, pts: [game.world.Pt]) -> Vec<game.parcels.Point> {
+    let out: Vec<game.parcels.Point> = []
+    for p in pts { out.push(game.parcels.local(corner, p)) }
+    out
+}
+
+priv fn draw.ground.Ground.road(mut g: draw.ground.Ground, kind: u32, pts: [game.parcels.Point]) {
+    let material: draw.ground.Material = if kind == 3 { .Lane } else { .Asphalt }
+    g.ribbon(material, road_y(kind), pts, game.parcels.road_half(kind))
+}
+
+/// A dead end is a turning circle, room for a car to come round.
+priv fn draw.ground.Ground.bulb(mut g: draw.ground.Ground, at: game.parcels.Point) {
+    let rim: Vec<game.parcels.Point> = []
+    for k: u32 in 0..16 {
+        let turn = k.to_f32() / 16.0 * std.f32.TAU
+        rim.push(
+            game.parcels.Point {
+                x: at.x + std.f32.cos(turn) * BULB,
+                z: at.z + std.f32.sin(turn) * BULB,
+            },
+        )
+    }
+    g.area(.Lane, road_y(3), rim)
+}
+
+/// The cell's ground, with the roads on all four of its sides. Two of them
+/// belong to its neighbours, which paint them.
+@overflow(wrap)
+priv fn ground_of(
+    seed: u32,
+    i: u32,
+    j: u32,
+    cell: game.world.Cell,
+    courts: [game.parcels.Court],
+) -> Vec<draw.ground.Mesh> {
+    let corner = cell.f.a
+    let g = draw.ground.Ground { meshes: [] }
+    for b in cell.blocks {
+        g.area(
+            land_material(b.fill.land),
+            0.0,
+            game.parcels.frame_poly(cell.f, b.u0, b.u1, b.v0, b.v1, 12),
+        )
+    }
+    for c in courts { g.area(court_material(c.usage), 0.04, c.pts) }
+    for bank in game.parcels.banks_of(cell) { g.area(.Grass, 0.0, bank) }
+    for line in cell.lines {
+        let pts = locals(corner, line.pts)
+        if line.kind == 0 {
+            g.ribbon(.Water, 0.06, pts, game.parcels.road_half(0))
+        } else {
+            g.road(line.kind, pts)
+            if line.kind != 3 { g.paint(line.kind, pts) }
+        }
+        if line.tag == 5 { g.bulb(pts[pts.len() - 1]) }
+    }
+    for east in [true, false] {
+        let ni = if east { i } else { i + 1 }
+        let nj = if east { j + 1 } else { j }
+        if !game.world.has_road(seed, ni, nj, east) { continue }
+        let pts = locals(corner, game.world.road_pts(seed, ni, nj, east))
+        g.road(game.world.road_code(ni, nj, east), pts)
+    }
+    g.meshes
+}
+
+// ===========================================================================
+// What stands on it
+// ===========================================================================
+
+/// The dice of one cell, thrown for a place on it.
+@derive(Copy)
+priv struct Dice { seed: u32, corner: game.world.Pt }
+
+/// The nearest whole decimetre of the world to `m` metres from a corner.
+@overflow(wrap)
+priv fn decimetre(corner: u32, m: f32) -> u32 {
+    let whole = game.world.sfloor(corner, 10)
+    let rest = (corner - whole * 10).to_f32() / 10.0
+    let near = (m * 10.0 + rest + 0.5).floor()
+    whole + game.world.signed(near < 0.0, near.abs().to_u32())
+}
+
+/// A throw for the place `p`, which the decimetre it stands on picks, so a
+/// building keeps its look whichever way its cell is made.
+@overflow(wrap)
+priv fn Dice.at(d: Dice, salt: u32, p: game.parcels.Point) -> u32 {
+    game.world.hash3(d.seed, 300 + salt, decimetre(d.corner.x, p.x), decimetre(d.corner.z, p.z))
+}
+
+priv fn variant(throw: u32) -> u32 { (throw.to_u64() * VARIANTS >> 32).to_u32() }
+
+/// A footprint whose edge a→b faces the street and whose edge d→c runs back
+/// from it.
+priv fn site(
+    dice: Dice,
+    pts: [game.parcels.Point],
+    a: game.parcels.Point,
+    b: game.parcels.Point,
+    d: game.parcels.Point,
+    c: game.parcels.Point,
+) -> Site {
+    let x: f32 = 0.0
+    let z: f32 = 0.0
+    for p in pts {
+        x += p.x
+        z += p.z
+    }
+    let n = pts.len().to_f32()
+    let mid = game.parcels.Point { x: x / n, z: z / n }
+    let depth = game.parcels.hypot(c.x - d.x, c.z - d.z)
+    Site {
+        variant: variant(dice.at(1, mid)),
+        x: mid.x,
+        z: mid.z,
+        ux: (d.x - c.x) / depth,
+        uz: (d.z - c.z) / depth,
+        width: game.parcels.hypot(b.x - a.x, b.z - a.z),
+        depth,
+    }
+}
+
+pub fn drawn(seed: u32, i: u32, j: u32) -> Drawn {
+    let cell = game.world.cell_of(seed, i, j)
+    let plan = game.parcels.plan_of(seed, i, j, cell)
+    let corner = cell.f.a
+    let dice = Dice { seed, corner }
+    let lots: Vec<Lot> = []
+    for l in plan.lots {
+        let p = l.pts
+        lots.push(Lot { usage: l.usage, site: site(dice, p, p[0], p[1], p[1], p[2]) })
+    }
+    // A court is a rectangle of the frame, 8 points a side.
+    let courts: Vec<Court> = []
+    for c in plan.courts {
+        if c.yard || c.usage is .Alun { continue }
+        let p = c.pts
+        courts.push(Court { usage: c.usage, site: site(dice, p, p[0], p[8], p[8], p[16]) })
+    }
+    let trees: Vec<Tree> = []
+    for t in plan.trees {
+        let p = game.parcels.Point { x: t.x, z: t.z }
+        trees.push(
+            Tree {
+                sp: t.sp,
+                variant: variant(dice.at(2, p)),
+                x: t.x,
+                z: t.z,
+                r: t.r,
+                turn: dice.at(3, p).to_f32() / 4294967296.0 * std.f32.TAU,
+            },
+        )
+    }
+    Drawn { corner, ground: ground_of(seed, i, j, cell, plan.courts), lots, courts, trees }
+}
